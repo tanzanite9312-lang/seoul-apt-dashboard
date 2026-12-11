@@ -204,9 +204,18 @@
     const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', aria);
     const labels = svg.append('g').selectAll('text').data(data).join('text')
       .attr('x', m.l).attr('y', (d, i) => m.t + i * row + row / 2).attr('dy', '0.35em').text((d) => d.name);
+    const maxLw = W * 0.42;
     let lw = 0;
-    labels.each(function () { lw = Math.max(lw, this.getComputedTextLength()); });
-    const x0 = m.l + Math.min(lw, W * 0.45) + 10;
+    labels.each(function (d) {
+      if (this.getComputedTextLength() > maxLw) {
+        const full = d.name;
+        let n = full.length;
+        while (n > 1 && this.getComputedTextLength() > maxLw) { n -= 1; this.textContent = full.slice(0, n) + '…'; }
+        d.full = d.full || full;
+      }
+      lw = Math.max(lw, this.getComputedTextLength());
+    });
+    const x0 = m.l + lw + 10;
     const x = d3.scaleLinear([0, d3.max(data, (d) => d.median_ppy)], [x0, Math.max(x0 + 40, W - m.r)]);
     const bh = row - 12;
     svg.append('g').selectAll('rect').data(data).join('rect').attr('class', 'track')
@@ -218,7 +227,7 @@
     if (first && motion()) bars.attr('width', 0).transition().duration(650).delay((d, i) => i * 22).attr('width', wOf);
     else bars.attr('width', wOf);
     svg.append('g').selectAll('text').data(data).join('text').attr('class', 'val')
-      .attr('x', (d) => x0 + wOf(d) + 6).attr('y', (d, i) => m.t + i * row + row / 2).attr('dy', '0.35em')
+      .attr('x', x.range()[1] + 8).attr('y', (d, i) => m.t + i * row + row / 2).attr('dy', '0.35em')
       .text((d) => `${fmt(d.median_ppy)} (${fmt(d.count)})`);
     svg.append('g').selectAll('rect').data(data).join('rect').attr('class', 'hit')
       .attr('x', 0).attr('width', W).attr('y', (d, i) => m.t + i * row).attr('height', row)
