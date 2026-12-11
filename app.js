@@ -38,13 +38,16 @@
     const q = new URLSearchParams();
     for (const k of KEYS) if (state[k] !== undefined && state[k] !== '') q.set(k, state[k]);
     const s = q.toString();
-    history.replaceState(null, '', s ? '?' + s : location.pathname);
+    try { history.replaceState(null, '', s ? '?' + s : location.pathname); } catch (e) {}
   };
   const set = (patch) => {
     for (const [k, v] of Object.entries(patch)) { if (v === null || v === undefined || v === '') delete state[k]; else state[k] = String(v); }
     writeUrl();
     render();
   };
+
+  // 아티팩트 사본에서는 주소 공유·파일 저장이 막혀 있어 버튼을 숨김
+  if (window.SITE_HOST === 'artifact') ['copy-link', 'export'].forEach((id) => { $(id).hidden = true; });
 
   // ---------- theme ----------
   const themeBtn = $('theme-toggle');
