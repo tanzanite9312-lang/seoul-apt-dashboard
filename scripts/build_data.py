@@ -42,9 +42,52 @@ def fmt_area(a):
     return ("%.4f" % a).rstrip("0").rstrip(".")
 
 
+def quarter_of(date):
+    return f"{date[:4]} Q{(int(date[5:7]) - 1) // 3 + 1}"
+
+
+def same_complex_index(rows):
+    """같은 구·단지·전용면적(1㎡ 단위) 묶음의 분기 간 3.3㎡당 중위가 변화를
+    거래 수 가중 중앙값으로 이어 붙인 지수(첫 분기 = 100). app.js와 같은 계산."""
+    groups = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        groups[quarter_of(r["date"])][f"{r['district']}|{r['complex']}|{jsround(r['area'])}"].append(r["ppy"])
+    med = {q: {k: (statistics.median(v), len(v)) for k, v in g.items()} for q, g in groups.items()}
+    qs = sorted(med)
+    if not qs:
+        return []
+    qmed = {q: statistics.median(p for v in groups[q].values() for p in v) for q in qs}
+    out, level, base = [], 100.0, None
+    for q in qs:
+        median_idx = jsround(qmed[q] / qmed[qs[0]] * 1000) / 10
+        if base is None:
+            out.append({"quarter": q, "index": 100, "median_idx": median_idx, "pairs": None})
+            base = q
+            continue
+        pairs = []
+        for k, (mb, nb) in med[q].items():
+            if k in med[base]:
+                ma, na = med[base][k]
+                pairs.append((math.log(mb / ma), min(na, nb)))
+        if not pairs:
+            out.append({"quarter": q, "index": None, "median_idx": median_idx, "pairs": 0})
+            continue
+        pairs.sort()
+        total, cum, link = sum(w for _, w in pairs), 0, 0.0
+        for v, w in pairs:
+            cum += w
+            if cum * 2 >= total:
+                link = v
+                break
+        level *= math.exp(link)
+        out.append({"quarter": q, "index": jsround(level * 10) / 10, "median_idx": median_idx, "pairs": len(pairs)})
+        base = q
+    return out
+
+
 def summarize(rows):
     if not rows:
-        return {"kpi": {"count": 0}, "quarterly": [], "regions": [], "complexes": [], "latest": []}
+        return {"kpi": {"count": 0}, "index": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
     for r in rows:
         r["ppy"] = jsround(r["price"] / (r["area"] / 3.3058))
     rows = sorted(rows, key=lambda r: (r["date"], r["_i"]), reverse=True)
@@ -78,7 +121,7 @@ def summarize(rows):
     latest = [{"date": r["date"], "district": r["district"], "dong": r["dong"], "complex": r["complex"],
                "area": r["area"], "floor": r["floor"], "built": r["built"], "price": r["price"], "ppy": r["ppy"]}
               for r in rows[:300]]
-    return {"kpi": kpi, "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
+    return {"kpi": kpi, "index": same_complex_index(rows), "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
 
 
 def main():

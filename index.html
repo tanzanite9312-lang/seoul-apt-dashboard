@@ -67,10 +67,19 @@
     <div class="card kpi"><h3>최고 거래금액</h3><div><span class="big" id="k-max">—</span><span class="unit">억원</span></div></div>
   </section>
 
+  <section class="card chartcard" id="index-card">
+    <div class="tablehead">
+      <h3>동일 단지·평형 가격지수 <span class="sub" id="index-base"></span></h3>
+      <p class="legend"><span class="key key-index"></span>동일 단지·평형 지수 <span class="key key-median"></span>단순 중위가(같은 기준으로 환산)</p>
+    </div>
+    <p class="sub">같은 단지·같은 전용면적끼리만 분기마다 가격을 비교해 이어 붙인 값입니다. 두 선이 벌어지는 만큼은 어떤 지역·단지가 많이 팔렸는지에 따른 착시입니다. * 표시는 일부 월만 들어온 진행 중인 분기입니다.</p>
+    <div class="chart chart-wide" id="index-chart"></div>
+  </section>
+
   <section class="charts">
     <div class="card chartcard" id="trend-card">
       <h3>분기별 전용 3.3㎡당 중위 거래가</h3>
-      <p class="sub">단위: 만원 · 점 위에 올리면 거래 건수가 보입니다</p>
+      <p class="sub">단위: 만원 · 점 위에 올리면 거래 건수가 보입니다 · * 진행 중인 분기</p>
       <div class="chart" id="trend"></div>
     </div>
     <div class="card chartcard" id="region-card">
@@ -102,6 +111,7 @@
     <summary>지표 정의와 데이터 안내</summary>
     <p>전용 3.3㎡당 가격은 거래금액을 전용면적(㎡)÷3.3058로 나눈 값입니다(만원). 중위가는 거래를 가격순으로 세웠을 때 가운데 값입니다.</p>
     <p>"최근 3개월"과 "1년 전 같은 기간"은 선택한 조건에서 가장 최근 계약일을 기준으로 계산합니다.</p>
+    <p>동일 단지·평형 가격지수: 같은 구·단지·전용면적(1㎡ 단위)을 한 묶음으로 보고, 이웃한 두 분기에 모두 거래가 있는 묶음끼리 3.3㎡당 중위가의 변화율을 구한 뒤, 거래 수 가중 중앙값을 다음 분기로 이어 붙였습니다(첫 분기 = 100). 동·호수 정보가 없어 같은 집의 반복 매매를 추적하는 방식은 아니며, 층·향 차이는 그대로 남습니다. 비교할 묶음이 없는 분기는 비워 둡니다.</p>
     <p>숫자 범위 필터는 최소·최대 값을 포함하며, 한쪽만 넣으면 그쪽만 제한합니다. 지하층은 음수입니다.</p>
     <p>기본값은 직거래를 뺀 중개거래만입니다. 직거래에는 가족 간 거래처럼 시세와 동떨어진 가격이 많아 중위가를 왜곡하기 쉽습니다. "거래 유형"에서 포함하거나 직거래만 볼 수 있습니다.</p>
     <p>첫 화면은 서울 전체 요약 파일만 받습니다. 구를 고르면 그 구의 거래 파일을, 구 없이 기간·범위 필터를 쓰면 25개 구 파일을 모두 받습니다(처음 한 번, 수 MB).</p>

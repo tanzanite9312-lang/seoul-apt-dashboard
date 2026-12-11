@@ -174,7 +174,7 @@
     svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(fmt)).call((g) => g.select('.domain').remove());
     const every = Math.ceil(data.length / Math.max(1, Math.floor((W - m.l - m.r) / 44)));
     svg.append('g').attr('transform', `translate(0,${H - m.b})`)
-      .call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickValues(x.domain().filter((_, i) => i % every === 0)).tickFormat((q) => q.slice(2, 4) + q.slice(5)));
+      .call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickValues(x.domain().filter((_, i) => i % every === 0)).tickFormat(qTick));
     svg.append('path').datum(data).attr('fill', gradient(svg, 'g-area', accent, accent, true))
       .attr('d', d3.area((d) => x(d.quarter), H - m.b, (d) => y(d.median_ppy)));
     const line = svg.append('path').datum(data).attr('fill', 'none').attr('stroke', accent).attr('stroke-width', 2.5).attr('stroke-linejoin', 'round')
@@ -253,10 +253,83 @@
     }
   };
 
+  // ---------- same-complex index (scripts/build_data.py 와 같은 계산) ----------
+  const partialQuarter = () => {
+    if (!SUMMARY) return null;
+    const mm = Number(SUMMARY.end.slice(5, 7));
+    return mm % 3 === 0 ? null : quarterOf(SUMMARY.end + '-01');
+  };
+  const qTick = (q) => q.slice(2, 4) + q.slice(5) + (q === partialQuarter() ? '*' : '');
+  const quarterOf = (d) => d.slice(0, 4) + ' Q' + (Math.floor((Number(d.slice(5, 7)) - 1) / 3) + 1);
+  const sameComplexIndex = (rows) => {
+    const groups = d3.rollup(rows, (v) => ({ m: median(v, (r) => r.ppy), n: v.length }), (r) => quarterOf(r.date), (r) => r.district + '|' + r.complex + '|' + Math.round(r.area));
+    const qmed = d3.rollup(rows, (v) => median(v, (r) => r.ppy), (r) => quarterOf(r.date));
+    const qs = Array.from(groups.keys()).sort();
+    const out = [];
+    let level = 100, base = null;
+    for (const q of qs) {
+      const median_idx = Math.round(qmed.get(q) / qmed.get(qs[0]) * 1000) / 10;
+      if (base === null) { out.push({ quarter: q, index: 100, median_idx, pairs: null }); base = q; continue; }
+      const A = groups.get(base), pairs = [];
+      for (const [k, b] of groups.get(q)) { const a = A.get(k); if (a) pairs.push([Math.log(b.m / a.m), Math.min(a.n, b.n)]); }
+      if (!pairs.length) { out.push({ quarter: q, index: null, median_idx, pairs: 0 }); continue; }
+      pairs.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+      const total = d3.sum(pairs, (p) => p[1]);
+      let cum = 0, link = 0;
+      for (const [v, w] of pairs) { cum += w; if (cum * 2 >= total) { link = v; break; } }
+      level *= Math.exp(link);
+      out.push({ quarter: q, index: Math.round(level * 10) / 10, median_idx, pairs: pairs.length });
+      base = q;
+    }
+    return out;
+  };
+
+  const drawIndex = (data) => {
+    const el = $('index-chart');
+    $('index-base').textContent = data.length ? `(${data[0].quarter.replace(' ', '')} = 100)` : '';
+    const pts = data.filter((d) => d.index != null);
+    if (pts.length < 2) return empty(el, '비교할 같은 단지·평형 거래가 부족해요. 조건을 넓혀 보세요.');
+    el.replaceChildren();
+    const accent = css('--accent'), muted = css('--muted');
+    const W = Math.max(280, el.clientWidth), H = 300, m = { t: 16, r: 56, b: 28, l: 44 };
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', '동일 단지·평형 가격지수와 단순 중위가 지수의 분기별 추이');
+    const x = d3.scalePoint(data.map((d) => d.quarter), [m.l, W - m.r]).padding(0.3);
+    const vals = data.flatMap((d) => [d.index, d.median_idx]).filter((v) => v != null);
+    const y = d3.scaleLinear([d3.min(vals) - 3, d3.max(vals) + 3], [H - m.b, m.t]).nice();
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r))).call((g) => g.select('.domain').remove());
+    svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(100)).attr('y2', y(100)).attr('stroke', muted).attr('stroke-opacity', 0.5);
+    const every = Math.ceil(data.length / Math.max(1, Math.floor((W - m.l - m.r) / 44)));
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`)
+      .call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickValues(x.domain().filter((_, i) => i % every === 0)).tickFormat(qTick));
+    svg.append('path').datum(data).attr('fill', 'none').attr('stroke', muted).attr('stroke-width', 1.6).attr('stroke-dasharray', '4 4')
+      .attr('d', d3.line((d) => x(d.quarter), (d) => y(d.median_idx)));
+    svg.append('path').datum(data).attr('fill', gradient(svg, 'g-index', accent, accent, true))
+      .attr('d', d3.area((d) => x(d.quarter), H - m.b, (d) => y(d.index)).defined((d) => d.index != null));
+    svg.append('path').datum(data).attr('fill', 'none').attr('stroke', accent).attr('stroke-width', 2.8).attr('stroke-linejoin', 'round')
+      .attr('d', d3.line((d) => x(d.quarter), (d) => y(d.index)).defined((d) => d.index != null));
+    const last = pts[pts.length - 1];
+    svg.append('text').attr('class', 'val').attr('x', x(last.quarter) + 8).attr('y', y(last.index)).attr('dy', '0.35em').text(last.index.toFixed(1));
+    const lastM = data[data.length - 1];
+    svg.append('text').attr('x', x(lastM.quarter) + 8).attr('y', y(lastM.median_idx)).attr('dy', '0.35em').text(lastM.median_idx.toFixed(1));
+    const dots = svg.append('g').selectAll('circle').data(pts).join('circle')
+      .attr('cx', (d) => x(d.quarter)).attr('cy', (d) => y(d.index)).attr('r', 3.5).attr('fill', css('--panel')).attr('stroke', accent).attr('stroke-width', 2);
+    const step = x.step();
+    svg.append('g').selectAll('rect').data(data).join('rect')
+      .attr('x', (d) => x(d.quarter) - step / 2).attr('width', step).attr('y', m.t).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+      .on('pointerenter pointermove', (ev, d) => {
+        dots.attr('r', (o) => (o === d ? 6 : 3.5));
+        const idx = d.index == null ? '비교 불가' : d.index.toFixed(1);
+        const pairs = d.pairs == null ? '기준 분기' : `비교 묶음 ${fmt(d.pairs)}개`;
+        showTip(ev, d.quarter, `지수 ${idx} · 단순 중위가 ${d.median_idx.toFixed(1)} · ${pairs}`);
+      })
+      .on('pointerleave', () => { dots.attr('r', 3.5); hideTip(); });
+  };
+
   // ---------- view from rows (detail) ----------
   const computeView = (rows) => {
     const sorted = rows.slice().sort((a, b) => b.date.localeCompare(a.date));
-    const view = { kpi: { count: rows.length }, quarterly: [], regions: [], complexes: [], latest: sorted.slice(0, 300) };
+    const view = { kpi: { count: rows.length }, index: [], quarterly: [], regions: [], complexes: [], latest: sorted.slice(0, 300) };
     if (!rows.length) return view;
     const last = new Date(sorted[0].date + 'T00:00:00Z');
     const back = (days) => { const d = new Date(last); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); };
@@ -272,6 +345,7 @@
       recent_ppy: pr,
       yoy_pct: pr != null && pp ? Math.round((pr / pp - 1) * 1000) / 10 : null
     };
+    view.index = sameComplexIndex(rows);
     view.quarterly = groupPpy(rows, (r) => r.date.slice(0, 4) + ' Q' + (Math.floor((Number(r.date.slice(5, 7)) - 1) / 3) + 1))
       .map((d) => ({ quarter: d.name, median_ppy: d.median_ppy, count: d.count })).sort((a, b) => a.quarter.localeCompare(b.quarter));
     view.regions = groupPpy(rows, (r) => (state.district ? r.dong : r.district)).sort((a, b) => b.median_ppy - a.median_ppy);
@@ -281,7 +355,7 @@
   };
 
   // ---------- KPIs, lead, table ----------
-  const renderKpis = (k) => {
+  const renderKpis = (k, index) => {
     $('k-count').textContent = fmt(k.count);
     $('t-count').textContent = fmt(k.count);
     const lead = $('lead');
@@ -299,6 +373,13 @@
     t('선택한 조건의 거래는 '); b(fmt(k.count)); t('건이며, 최근 3개월 전용 3.3㎡당 중위 거래가는 '); b(k.recent_ppy == null ? '—' : fmt(k.recent_ppy)); t('만원입니다.');
     if (k.recent_ppy != null && k.yoy_pct != null) { t(' 1년 전 같은 기간보다 '); b((k.yoy_pct > 0 ? '+' : '') + k.yoy_pct.toFixed(1) + '%'); t(' 변했습니다.'); }
     else t(' 1년 전 같은 기간에는 비교할 거래가 없습니다.');
+    const pts = (index || []).filter((d) => d.index != null);
+    const lastQ = pts[pts.length - 1];
+    const prevQ = lastQ && pts.find((d) => d.quarter === (Number(lastQ.quarter.slice(0, 4)) - 1) + lastQ.quarter.slice(4));
+    if (lastQ && prevQ) {
+      const c = Math.round((lastQ.index / prevQ.index - 1) * 1000) / 10;
+      t(' 같은 단지·평형 기준으로는 ' + prevQ.quarter.replace(' ', '') + '보다 ' + lastQ.quarter.replace(' ', '') + '에 '); b((c > 0 ? '+' : '') + c.toFixed(1) + '%'); t(' 변했습니다.');
+    }
   };
   const renderTable = (latest) => {
     const tb = $('rows');
@@ -346,7 +427,8 @@
       view = v || computeView([]);
     }
     renderControls(inD);
-    renderKpis(view.kpi);
+    renderKpis(view.kpi, view.index);
+    drawIndex(view.index || []);
     drawTrend(view.quarterly);
     drawRegion(view.regions, state.district ? 'dong' : 'district');
     drawComplex(view.complexes);
