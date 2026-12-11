@@ -13,6 +13,7 @@
   const DETAIL_KEYS = ['sort', 'high', 'bulk', 'district', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
   const needsDetail = () => DETAIL_KEYS.some((k) => state[k] !== undefined);
   let GEO = null;
+  let COORDS = null; // '구코드|동|단지' -> [경도, 위도]
   const parseRow = (district, code) => (r) => {
     const area = +r.area_m2, price = +r.price_10k;
     return { date: r.contract_date, month: r.contract_date.slice(0, 7), district, code, dong: r.dong, complex: r.complex,
@@ -369,6 +370,10 @@
   };
   const dongAgg = (rows) => d3.rollups(rows, (v) => ({ n: v.length, ppy: Math.round(median(v, (r) => r.ppy)), hs: Math.round(v.filter((r) => r.high).length / v.length * 1000) / 10 }), (r) => r.code, (r) => r.dong)
     .flatMap(([c, ds]) => ds.map(([d, v]) => ({ c, d, ...v })));
+  // 지도 위 단지 원: 거래 3건 이상일 때만 가격·신고가 값을 씀
+  const complexAgg = (rows) => d3.rollups(rows, (v) => ({ c: v[0].code, d: v[0].dong, name: v[0].complex, n: v.length,
+    ppy: v.length >= 3 ? Math.round(median(v, (r) => r.ppy)) : null, hs: v.length >= 3 ? Math.round(v.filter((r) => r.high).length / v.length * 1000) / 10 : null }),
+  (r) => r.code + '|' + r.dong + '|' + r.complex).map(([k, v]) => ({ ...v, xy: COORDS && COORDS.get(k) }));
 
   // ---------- KPIs, lead, table ----------
   const renderKpis = (k, index) => {
@@ -492,7 +497,22 @@
 
   // ---------- dong map ----------
   const MAP_METRIC = { n: { label: '거래 건수', unit: '건', f: (v) => fmt(Math.round(v)) }, ppy: { label: '3.3㎡당 중위가', unit: '만원', f: (v) => fmt(Math.round(v)) }, hs: { label: '신고가 비중', unit: '%', f: (v) => v.toFixed(1) } };
-  const drawMap = (dongs) => {
+  let mapView = null; // 구별 확대 상태 (다시 그려도 유지)
+  // OpenStreetMap 타일: d3.geoMercator 축척에서 타일 줌·위치를 계산
+  const drawTiles = (layer, proj, t, W, H) => {
+    const s = proj.scale() * t.k, [px, py] = proj.translate();
+    const tx = t.x + t.k * px, ty = t.y + t.k * py;
+    const z = Math.max(0, Math.min(19, Math.round(Math.log2(2 * Math.PI * s / 256) - (window.devicePixelRatio > 1 ? 0 : 0.35))));
+    const n = 2 ** z, ts = 2 * Math.PI * s / n, ox = tx - Math.PI * s, oy = ty - Math.PI * s;
+    const list = [];
+    for (let x = Math.max(0, Math.floor(-ox / ts)); x <= Math.min(n - 1, Math.floor((W - ox) / ts)); x++) {
+      for (let y = Math.max(0, Math.floor(-oy / ts)); y <= Math.min(n - 1, Math.floor((H - oy) / ts)); y++) list.push({ x, y, key: `${z}/${x}/${y}` });
+    }
+    layer.selectAll('image').data(list, (d) => d.key).join('image').attr('class', 'tile')
+      .attr('href', (d) => `https://tile.openstreetmap.org/${d.key}.png`)
+      .attr('x', (d) => ox + d.x * ts).attr('y', (d) => oy + d.y * ts).attr('width', ts + 0.5).attr('height', ts + 0.5);
+  };
+  const drawMap = (dongs, points) => {
     const el = $('map');
     const metric = MAP_METRIC[state.map] ? state.map : 'n';
     document.querySelectorAll('.pill[data-map]').forEach((pl) => pl.setAttribute('aria-pressed', String(pl.dataset.map === metric)));
@@ -511,9 +531,12 @@
     const path = d3.geoPath(proj);
     el.replaceChildren();
     const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
-      .attr('aria-label', `서울 법정동별 ${M.label} 지도`);
+      .attr('aria-label', points ? `${state.district} 단지 지도 (OpenStreetMap 배경)` : `서울 법정동별 ${M.label} 지도`);
+    // 구를 고르면 OpenStreetMap 배경지도 위에 단지 원을 올리고 확대·이동을 켬. 서울 전체는 가벼운 동 지도만
+    const tiles = points ? svg.append('g').attr('class', 'tiles') : null;
+    const g = svg.append('g');
     const nameOf = (code) => (SUMMARY.districts.find((d) => d.code === code) || {}).name || '';
-    svg.append('g').selectAll('path').data(GEO.features).join('path')
+    g.append('g').selectAll('path').data(GEO.features).join('path')
       .attr('class', (f) => 'dong' + (selCode && f.properties.c !== selCode ? ' dim' : '') + (state.dong && f.properties.c === selCode && f.properties.d === state.dong ? ' sel' : ''))
       .attr('d', path)
       .attr('fill', (f) => { const v = val(byKey.get(f.properties.c + '|' + f.properties.d)); return v == null ? lo : color(v); })
@@ -530,10 +553,60 @@
         if (state.district === dn && state.dong === f.properties.d) set({ dong: null, complex: null });
         else set({ district: dn, dong: f.properties.d, complex: null });
       });
-    svg.selectAll('path.sel').raise();
+    g.selectAll('path.sel').raise();
+    if (!points) {
+      // 서울 전체: 구 이름
+      const polys = (f) => (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates);
+      const gus = d3.groups(GEO.features, (f) => f.properties.c).map(([c, fs]) => ({ c, xy: path.centroid({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: fs.flatMap(polys) } }) }));
+      g.append('g').attr('class', 'map-label gu').selectAll('text').data(gus).join('text')
+        .attr('x', (d) => d.xy[0]).attr('y', (d) => d.xy[1]).text((d) => nameOf(d.c).replace(/구$/, W < 520 ? '' : '구'));
+    }
+    const pts = (points || []).filter((p) => p.xy);
+    if (points) {
+      svg.classed('has-points', true);
+      const cap = Math.max(10, d3.quantile(pts.map((p) => p.n).sort(d3.ascending), 0.95) || 10);
+      const r = d3.scaleSqrt([0, cap], [0, Math.min(14, W / 40)]).clamp(true);
+      const fillOf = (p) => (metric === 'n' ? css('--accent2') : p[metric] == null ? null : color(p[metric]));
+      const isSel = (p) => state.complex === p.name && (!state.dong || state.dong === p.d);
+      const circles = g.append('g').selectAll('circle').data(pts.sort((a, b) => b.n - a.n)).join('circle')
+        .attr('class', (p) => 'pt' + (fillOf(p) ? '' : ' na') + (isSel(p) ? ' sel' : ''))
+        .attr('cx', (p) => proj(p.xy)[0]).attr('cy', (p) => proj(p.xy)[1])
+        .attr('fill', (p) => fillOf(p))
+        .on('pointerenter pointermove', (ev, p) => showTip(ev, p.name, `${p.d} · 거래 ${fmt(p.n)}건 · 3.3㎡당 ${p.ppy == null ? '—' : fmt(p.ppy) + '만원'} · 신고가 ${p.hs == null ? '—' : p.hs.toFixed(1) + '%'}`))
+        .on('pointerleave', hideTip)
+        .on('click', (ev, p) => { hideTip(); set(state.complex === p.name ? { complex: null } : { dong: p.d, complex: p.name }); });
+      g.selectAll('circle.sel').raise();
+      const label = g.append('g').attr('class', 'map-label pt-label').selectAll('text').data(pts.filter(isSel)).join('text')
+        .attr('x', (p) => proj(p.xy)[0]).attr('y', (p) => proj(p.xy)[1]).text((p) => p.name);
+      const apply = (t) => {
+        mapView = { code: selCode, W, t };
+        g.attr('transform', t);
+        circles.attr('r', (p) => Math.max(2.5, r(p.n)) / Math.sqrt(t.k));
+        label.attr('font-size', 12 / t.k).attr('dy', (p) => -(Math.max(2.5, r(p.n)) / Math.sqrt(t.k) + 4) / t.k);
+        drawTiles(tiles, proj, t, W, H);
+      };
+      const zoom = d3.zoom().scaleExtent([1, 32]).translateExtent([[-W, -H], [2 * W, 2 * H]])
+        .filter((ev) => (ev.type === 'wheel' ? ev.ctrlKey || ev.metaKey : ev.touches ? ev.touches.length > 1 : !ev.button))
+        .on('zoom', (ev) => apply(ev.transform));
+      svg.call(zoom).on('dblclick.zoom', null).style('touch-action', 'pan-y'); // 한 손가락은 페이지 스크롤, 두 손가락은 지도
+      svg.call(zoom.transform, mapView && mapView.code === selCode && mapView.W === W ? mapView.t : d3.zoomIdentity);
+      const ctl = document.createElement('div'); ctl.className = 'map-zoom';
+      [['+', '확대', () => svg.transition().duration(motion() ? 250 : 0).call(zoom.scaleBy, 2)], ['−', '축소', () => svg.transition().duration(motion() ? 250 : 0).call(zoom.scaleBy, 0.5)],
+        ['⟲', '처음 크기로', () => svg.transition().duration(motion() ? 250 : 0).call(zoom.transform, d3.zoomIdentity)]].forEach(([t, l, fn]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.setAttribute('aria-label', l); b.title = l; b.addEventListener('click', fn); ctl.append(b);
+      });
+      const attr = document.createElement('p'); attr.className = 'map-attr';
+      const a = document.createElement('a'); a.href = 'https://www.openstreetmap.org/copyright'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '© OpenStreetMap';
+      attr.append(a, document.createTextNode(' 기여자'));
+      el.append(ctl, attr);
+    }
+    const miss = points ? points.length - pts.length : 0;
+    $('map-sub').textContent = points
+      ? `지금 걸린 조건 기준 · 원 하나가 단지(크기 = 거래 건수${metric === 'n' ? '' : `, 색 = 단지 ${M.label}, 거래 3건 미만은 회색`}) · 원을 누르면 단지 상세 · +/− 버튼, Ctrl+휠, 두 손가락으로 확대하고 끌어서 이동` + (miss ? ` · 좌표 없는 단지 ${fmt(miss)}곳 빠짐` : '')
+      : '지금 걸린 조건 기준 · 동을 누르면 그 동으로 좁혀집니다 · 구를 고르면 그 구로 확대되고 단지가 원으로 표시됩니다';
     const lg = $('map-legend');
     lg.replaceChildren();
-    if (vals.length) {
+    if (vals.length && !(points && metric === 'n')) { // 단지 원 + 거래 건수일 때는 원 크기가 곧 범례
       const breaks = [vals[0], ...color.quantiles(), vals[vals.length - 1]];
       color.range().forEach((c, i) => {
         const it = document.createElement('div'); it.className = 'lg-item';
@@ -542,8 +615,13 @@
         it.append(sw, tx); lg.append(it);
       });
     }
-    const na = document.createElement('span'); na.className = 'lg-na'; na.append(document.createElement('span'), document.createTextNode(metric === 'n' ? '거래 없음' : '거래 5건 미만·없음'));
-    lg.append(na);
+    const na = document.createElement('span'); na.className = 'lg-na' + (points && metric !== 'n' ? ' lg-pt lg-pt-na' : '');
+    na.append(document.createElement('span'), document.createTextNode(points ? (metric === 'n' ? '' : '거래 3건 미만 단지') : metric === 'n' ? '거래 없음' : '거래 5건 미만·없음'));
+    if (!points || metric !== 'n') lg.append(na);
+    if (points) {
+      const pk = document.createElement('span'); pk.className = 'lg-na lg-pt'; pk.append(document.createElement('span'), document.createTextNode('단지 (크기 = 거래 건수)'));
+      lg.append(pk);
+    }
   };
   document.querySelectorAll('.pill[data-map]').forEach((pl) => pl.addEventListener('click', () => set({ map: pl.dataset.map === 'n' ? null : pl.dataset.map })));
 
@@ -620,7 +698,9 @@
       view = computeView(fr);
       view.complexRows = state.complex ? fr : [];
       // 지도는 동·단지 선택을 빼고 칠해서 주변 동과 비교할 수 있게 함 (선택은 테두리로 표시)
-      if (state.dong || state.complex) view.dongs = dongAgg(filtered(rows, { ...state, dong: undefined, complex: undefined }));
+      const around = state.dong || state.complex ? filtered(rows, { ...state, dong: undefined, complex: undefined }) : fr;
+      if (state.dong || state.complex) view.dongs = dongAgg(around);
+      if (state.district) view.points = complexAgg(around);
     } else {
       busy('');
       const v = SUMMARY.variants[state.deal === 'all' ? 'all' : state.deal === 'direct' ? 'direct' : 'brokered'];
@@ -631,7 +711,7 @@
     drawHeroStat(view.index);
     renderActive();
     drawIndex(view.index || []);
-    drawMap(view.dongs || []);
+    drawMap(view.dongs || [], view.points);
     drawTrend(view.quarterly);
     drawRegion(view.regions, state.district ? 'dong' : 'district');
     drawComplex(view.complexes);
@@ -645,9 +725,11 @@
   window.addEventListener('popstate', () => { readUrl(); render(); });
 
   readUrl();
-  Promise.all([d3.json('data/summary.json'), d3.json('data/geo/seoul_dong.json').catch(() => null)]).then(([summary, geo]) => {
+  Promise.all([d3.json('data/summary.json'), d3.json('data/geo/seoul_dong.json').catch(() => null),
+    d3.csv('data/geo/complex_coords.csv').catch(() => [])]).then(([summary, geo, coords]) => {
     SUMMARY = summary;
     GEO = geo;
+    COORDS = new Map(coords.filter((r) => r.how !== 'fail' && r.lon).map((r) => [r.code + '|' + r.dong + '|' + r.complex, [+r.lon, +r.lat]]));
     $('chip-period').textContent = `${monthLabel(summary.start)}~${monthLabel(summary.end)} 계약분`;
     $('chip-asof').textContent = '기준일 ' + summary.asof;
     render();

@@ -35,6 +35,11 @@ jobs:
         run: python scripts/fetch_seoul.py
       - name: Build data files
         run: python scripts/build_data.py .cache data
+      - name: Geocode new complexes
+        env:
+          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
+        run: |
+          if [ -n "$KAKAO_REST_API_KEY" ]; then python scripts/geocode.py || echo "::warning::Geocoding stopped early; trade data is still committed."; else echo "KAKAO_REST_API_KEY not set; skipping geocoding."; fi
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"

@@ -161,8 +161,34 @@ body.busy .kpis, body.busy .charts, body.busy #trades-card { opacity: .55; trans
 .map path.dong:hover { stroke: var(--fg); stroke-width: 1.4; }
 .map path.dong.sel { stroke: var(--hot); stroke-width: 2.2; }
 .map path.dong.dim { opacity: .28; }
+.map { position: relative; }
+.map svg { display: block; touch-action: pan-y; }
+.map .tiles { pointer-events: none; }
+.map image.tile { filter: saturate(.55); }
+:root[data-theme="dark"] .map image.tile { filter: invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.85); }
+.map svg.has-points { background: var(--track); cursor: grab; }
+.map svg.has-points path.dong { fill-opacity: .16; stroke: var(--accent); stroke-opacity: .55; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.map svg.has-points path.dong.dim { fill-opacity: 0; stroke-opacity: .25; opacity: 1; }
+.map svg.has-points path.dong:hover { fill-opacity: .28; stroke-opacity: 1; }
+.map svg.has-points path.dong.sel { fill-opacity: .08; stroke: var(--hot); stroke-opacity: 1; stroke-width: 2.2; }
+.map circle.pt { stroke: var(--panel); stroke-width: 1.2; fill-opacity: .92; cursor: pointer; vector-effect: non-scaling-stroke; }
+:root[data-theme="dark"] .map circle.pt { stroke: color-mix(in srgb, var(--fg) 70%, transparent); }
+.map circle.pt.na { fill: var(--muted); fill-opacity: .45; }
+.map circle.pt:hover { stroke: var(--fg); stroke-width: 1.6; }
+.map circle.pt.sel { stroke: var(--hot); stroke-width: 2.6; fill-opacity: 1; }
+.map .map-label text { pointer-events: none; text-anchor: middle; dominant-baseline: middle; fill: var(--fg); font-weight: 700; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+.map .map-label.gu text { font-size: 11px; font-weight: 500; fill: color-mix(in srgb, var(--fg) 78%, transparent); }
+.map .map-label.pt-label text { dominant-baseline: auto; stroke-width: 3.5px; vector-effect: non-scaling-stroke; }
+.map-zoom { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
+.map-zoom button { font: inherit; font-size: 16px; line-height: 1; width: 32px; height: 32px; border: 0; background: var(--panel); color: var(--fg); cursor: pointer; }
+.map-zoom button + button { border-top: 1px solid var(--line); }
+.map-zoom button:hover { color: var(--accent); }
+.map-attr { position: absolute; right: 0; bottom: 0; margin: 0; padding: 1px 6px; font-size: 10px; color: var(--muted); background: color-mix(in srgb, var(--panel) 80%, transparent); border-top-left-radius: 6px; }
+.map-attr a { color: inherit; }
 .map-legend { display: flex; align-items: center; gap: 0; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted); }
 .map-legend .lg-item { display: flex; flex-direction: column; align-items: flex-start; min-width: 56px; }
 .map-legend .lg-sw { width: 100%; height: 10px; }
 .map-legend .lg-na { margin-left: 14px; display: flex; align-items: center; gap: 6px; }
 .map-legend .lg-na span { width: 14px; height: 10px; background: var(--track); display: inline-block; }
+.map-legend .lg-pt span { width: 10px; height: 10px; border-radius: 50%; background: var(--accent2); border: 1px solid var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.map-legend .lg-pt-na span { background: color-mix(in srgb, var(--muted) 45%, var(--panel)); }
