@@ -2,7 +2,7 @@
   'use strict';
   const fmt = d3.format(',');
   const $ = (id) => document.getElementById(id);
-  const KEYS = ['deal', 'district', 'dong', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
+  const KEYS = ['sort', 'deal', 'district', 'dong', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const motion = () => window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
   const byKo = (a, b) => a.localeCompare(b, 'ko');
@@ -10,7 +10,7 @@
   let SUMMARY = null;
   let state = {};
   const guCache = new Map();
-  const DETAIL_KEYS = ['district', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
+  const DETAIL_KEYS = ['sort', 'district', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
   const needsDetail = () => DETAIL_KEYS.some((k) => state[k] !== undefined);
   const parseRow = (district) => (r) => {
     const area = +r.area_m2, price = +r.price_10k;
@@ -329,7 +329,12 @@
   // ---------- view from rows (detail) ----------
   const computeView = (rows) => {
     const sorted = rows.slice().sort((a, b) => b.date.localeCompare(a.date));
-    const view = { kpi: { count: rows.length }, index: [], quarterly: [], regions: [], complexes: [], latest: sorted.slice(0, 300) };
+    const [sf, sd] = (state.sort || 'date_desc').split('_');
+    const shown = sf === 'date' && sd !== 'asc' ? sorted : sorted.slice().sort((a, b) => {
+      const c = sf === 'date' ? a.date.localeCompare(b.date) : a[sf] - b[sf];
+      return (sd === 'asc' ? c : -c) || b.date.localeCompare(a.date);
+    });
+    const view = { kpi: { count: rows.length }, index: [], quarterly: [], regions: [], complexes: [], latest: shown.slice(0, 300) };
     if (!rows.length) return view;
     const last = new Date(sorted[0].date + 'T00:00:00Z');
     const back = (days) => { const d = new Date(last); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); };
@@ -371,16 +376,88 @@
     const t = (s) => lead.append(document.createTextNode(s));
     const b = (s) => { const e = document.createElement('b'); e.textContent = s; lead.append(e); };
     t('선택한 조건의 거래는 '); b(fmt(k.count)); t('건이며, 최근 3개월 전용 3.3㎡당 중위 거래가는 '); b(k.recent_ppy == null ? '—' : fmt(k.recent_ppy)); t('만원입니다.');
-    if (k.recent_ppy != null && k.yoy_pct != null) { t(' 1년 전 같은 기간보다 '); b((k.yoy_pct > 0 ? '+' : '') + k.yoy_pct.toFixed(1) + '%'); t(' 변했습니다.'); }
-    else t(' 1년 전 같은 기간에는 비교할 거래가 없습니다.');
     const pts = (index || []).filter((d) => d.index != null);
     const lastQ = pts[pts.length - 1];
     const prevQ = lastQ && pts.find((d) => d.quarter === (Number(lastQ.quarter.slice(0, 4)) - 1) + lastQ.quarter.slice(4));
     if (lastQ && prevQ) {
       const c = Math.round((lastQ.index / prevQ.index - 1) * 1000) / 10;
-      t(' 같은 단지·평형 기준으로는 ' + prevQ.quarter.replace(' ', '') + '보다 ' + lastQ.quarter.replace(' ', '') + '에 '); b((c > 0 ? '+' : '') + c.toFixed(1) + '%'); t(' 변했습니다.');
-    }
+      t(' 같은 단지·평형끼리 비교하면 ' + qLabel(prevQ.quarter) + '보다 ' + qLabel(lastQ.quarter) + '에 '); b((c > 0 ? '+' : '') + c.toFixed(1) + '%'); t(c >= 0 ? ' 올랐습니다.' : ' 내렸습니다.');
+    } else t(' 같은 단지·평형으로 1년 전과 비교할 거래는 부족합니다.');
   };
+
+  // ---------- hero stat ----------
+  const qLabel = (q) => q.slice(2, 4) + '년 ' + q.slice(6) + '분기' + (q === partialQuarter() ? '*' : '');
+  const drawHeroStat = (index) => {
+    const pts = (index || []).filter((d) => d.index != null);
+    const lastQ = pts[pts.length - 1];
+    const prevQ = lastQ && pts.find((d) => d.quarter === (Number(lastQ.quarter.slice(0, 4)) - 1) + lastQ.quarter.slice(4));
+    const big = $('hs-big'), sub = $('hs-sub'), el = $('hs-spark');
+    el.replaceChildren();
+    if (!lastQ || !prevQ) { big.textContent = '—'; sub.textContent = '비교할 거래가 부족해요'; return; }
+    const c = Math.round((lastQ.index / prevQ.index - 1) * 1000) / 10;
+    big.textContent = (c > 0 ? '+' : '') + c.toFixed(1) + '%';
+    sub.textContent = qLabel(prevQ.quarter) + ' → ' + qLabel(lastQ.quarter) + ' · 지수 ' + lastQ.index.toFixed(1);
+    const W = Math.max(160, el.clientWidth), H = 54, accent = css('--accent');
+    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('preserveAspectRatio', 'none').attr('aria-hidden', 'true');
+    const x = d3.scalePoint(pts.map((d) => d.quarter), [2, W - 4]);
+    const y = d3.scaleLinear(d3.extent(pts, (d) => d.index), [H - 4, 4]);
+    svg.append('path').datum(pts).attr('fill', gradient(svg, 'g-spark', accent, accent, true)).attr('d', d3.area((d) => x(d.quarter), H, (d) => y(d.index)));
+    svg.append('path').datum(pts).attr('fill', 'none').attr('stroke', accent).attr('stroke-width', 2).attr('d', d3.line((d) => x(d.quarter), (d) => y(d.index)));
+    svg.append('circle').attr('cx', x(lastQ.quarter)).attr('cy', y(lastQ.index)).attr('r', 3.5).attr('fill', accent);
+  };
+
+  // ---------- active filters, presets, sort headers ----------
+  const AREA = { '0-60': [null, 60], '60-85': [60.01, 85], '85-': [85.01, null] };
+  const areaKey = () => Object.keys(AREA).find((k) => String(AREA[k][0] ?? '') === String(state.area_min ?? '') && String(AREA[k][1] ?? '') === String(state.area_max ?? ''))
+    ?? (state.area_min === undefined && state.area_max === undefined ? '' : null);
+  const rangeText = (lo, hi, unit) => (lo !== undefined && hi !== undefined ? `${lo}~${hi}${unit}` : lo !== undefined ? `${lo}${unit} 이상` : `${hi}${unit} 이하`);
+  const renderActive = () => {
+    const chips = [];
+    const add = (text, patch) => chips.push([text, patch]);
+    if (state.district) add(state.district, { district: null, dong: null, complex: null });
+    if (state.dong) add(state.dong, { dong: null, complex: null });
+    if (state.complex) add(state.complex, { complex: null });
+    if (state.from || state.to) add('계약 ' + (state.from ? monthLabel(state.from) : '처음') + '~' + (state.to ? monthLabel(state.to) : '마지막'), { from: null, to: null });
+    if (state.deal === 'all') add('직거래 포함', { deal: null });
+    if (state.deal === 'direct') add('직거래만', { deal: null });
+    const ak = areaKey();
+    if (ak) add({ '0-60': '전용 60㎡ 이하', '60-85': '전용 60~85㎡', '85-': '전용 85㎡ 초과' }[ak], { area_min: null, area_max: null });
+    else if (ak === null) add('전용 ' + rangeText(state.area_min, state.area_max, '㎡'), { area_min: null, area_max: null });
+    if (state.floor_min !== undefined || state.floor_max !== undefined) add(rangeText(state.floor_min, state.floor_max, '층'), { floor_min: null, floor_max: null });
+    if (state.built_min !== undefined || state.built_max !== undefined) add('건축 ' + rangeText(state.built_min, state.built_max, '년'), { built_min: null, built_max: null });
+    if (state.price_min !== undefined || state.price_max !== undefined) add(rangeText(state.price_min, state.price_max, '억'), { price_min: null, price_max: null });
+    const box = $('active-chips');
+    box.replaceChildren(...chips.map(([text, patch]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'achip'; b.textContent = text;
+      b.setAttribute('aria-label', text + ' 필터 해제');
+      const x = document.createElement('span'); x.textContent = '×'; b.append(x);
+      b.addEventListener('click', () => set(patch));
+      return b;
+    }));
+    $('active').hidden = !chips.length;
+    const k = areaKey();
+    document.querySelectorAll('.pill[data-area]').forEach((pl) => pl.setAttribute('aria-pressed', String(pl.dataset.area === k)));
+    const [sf, sd] = (state.sort || 'date_desc').split('_');
+    document.querySelectorAll('.sort').forEach((bt) => {
+      const on = bt.dataset.sort === sf;
+      bt.classList.toggle('on', on);
+      bt.dataset.dir = on ? (sd || 'desc') : '';
+      const th = bt.closest('th');
+      if (on) th.setAttribute('aria-sort', sd === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
+    });
+    const names = { date: '계약일', area: '전용면적', floor: '층', built: '건축년도', price: '거래금액', ppy: '3.3㎡당 가격' };
+    $('t-sort').textContent = sf === 'date' && sd !== 'asc' ? '최신순' : `${names[sf]} ${sd === 'asc' ? '낮은' : '높은'}순`;
+  };
+  document.querySelectorAll('.pill[data-area]').forEach((pl) => pl.addEventListener('click', () => {
+    const r = AREA[pl.dataset.area] || [null, null];
+    set({ area_min: r[0], area_max: r[1] });
+  }));
+  document.querySelectorAll('.sort').forEach((bt) => bt.addEventListener('click', () => {
+    const [sf, sd] = (state.sort || 'date_desc').split('_');
+    const f = bt.dataset.sort;
+    const next = f === sf ? `${f}_${sd === 'asc' ? 'desc' : 'asc'}` : `${f}_desc`;
+    set({ sort: next === 'date_desc' ? null : next });
+  }));
   const renderTable = (latest) => {
     const tb = $('rows');
     tb.replaceChildren();
@@ -428,6 +505,8 @@
     }
     renderControls(inD);
     renderKpis(view.kpi, view.index);
+    drawHeroStat(view.index);
+    renderActive();
     drawIndex(view.index || []);
     drawTrend(view.quarterly);
     drawRegion(view.regions, state.district ? 'dong' : 'district');
