@@ -1,13 +1,15 @@
-"""단지 지번 주소를 VWorld로 좌표(WGS84)로 바꿉니다.
+"""단지 지번 주소를 좌표(WGS84)로 바꿉니다. 카카오 로컬 API 또는 VWorld.
 
 입력: data/geo/complexes.csv   (code, dong, complex, jibun, trades)
 출력: data/geo/complex_coords.csv (code, dong, complex, lon, lat, how)
       how = parcel(지번 주소로 찾음) | search(단지 이름 검색으로 찾음) | fail
 
 이미 좌표가 있는 단지는 건너뛰므로 매월 새 단지만 조회합니다.
-키는 환경 변수 VWORLD_API_KEY 에서 읽고, 출력 파일에는 쓰지 않습니다.
+키는 환경 변수에서 읽고 출력 파일에는 쓰지 않습니다.
+  KAKAO_REST_API_KEY 가 있으면 카카오(해외 IP에서도 동작, GitHub Actions 가능)
+  없으면 VWORLD_API_KEY 로 VWorld (VWorld는 해외 IP를 막아 국내에서만 동작)
 
-사용: VWORLD_API_KEY=... python scripts/geocode_vworld.py
+사용: KAKAO_REST_API_KEY=... python scripts/geocode.py
 """
 import csv
 import json
@@ -15,10 +17,15 @@ import os
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
-KEY = os.environ["VWORLD_API_KEY"]
+KAKAO = os.environ.get("KAKAO_REST_API_KEY", "")
+KEY = os.environ.get("VWORLD_API_KEY", "")
+if not KAKAO and not KEY:
+    sys.exit("KAKAO_REST_API_KEY 또는 VWORLD_API_KEY 환경 변수가 필요합니다.")
+SECRETS = [k for k in (KAKAO, KEY) if k]
 CTX = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE"))
 SRC = os.path.join("data", "geo", "complexes.csv")
 OUT = os.path.join("data", "geo", "complex_coords.csv")
@@ -39,9 +46,50 @@ def call(url, params):
             with urllib.request.urlopen(url + "?" + q, context=CTX, timeout=30) as r:
                 return json.load(r)
         except Exception as e:
-            print("retry", str(e).replace(KEY, "***")[:100], file=sys.stderr)
+            print("retry", redact(str(e))[:100], file=sys.stderr)
             time.sleep(1.5 * (attempt + 1))
     return {}
+
+
+def redact(t):
+    for k in SECRETS:
+        t = t.replace(k, "***")
+    return t
+
+
+def kakao(path, query):
+    q = urllib.parse.urlencode({"query": query, "size": "5"} if "keyword" in path else {"query": query})
+    req = urllib.request.Request(f"https://dapi.kakao.com{path}?{q}", headers={"Authorization": f"KakaoAK {KAKAO}"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, context=CTX, timeout=30) as r:
+                return json.load(r).get("documents", [])
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                sys.exit(f"카카오 API 인증 실패(HTTP {e.code}): 키와 카카오맵 사용 설정을 확인하세요.")
+            print("retry", e.code, file=sys.stderr)
+        except Exception as e:
+            print("retry", redact(str(e))[:100], file=sys.stderr)
+        time.sleep(1.5 * (attempt + 1))
+    return []
+
+
+def kakao_parcel(gu, dong, jibun):
+    if not jibun:
+        return None
+    for d in kakao("/v2/local/search/address.json", f"서울특별시 {gu} {dong} {jibun}"):
+        x, y = float(d["x"]), float(d["y"])
+        if in_seoul(x, y):
+            return x, y
+    return None
+
+
+def kakao_search(gu, dong, name):
+    for d in kakao("/v2/local/search/keyword.json", f"{gu} {dong} {name}"):
+        x, y = float(d["x"]), float(d["y"])
+        if in_seoul(x, y) and ("아파트" in d.get("category_name", "") or dong in d.get("address_name", "")):
+            return x, y
+    return None
 
 
 def in_seoul(x, y):
@@ -86,12 +134,13 @@ def main():
     with open(SRC, encoding="utf-8") as f:
         todo = [r for r in csv.DictReader(f) if (r["code"], r["dong"], r["complex"]) not in done
                 or done[(r["code"], r["dong"], r["complex"])]["how"] == "fail"]
-    print("to geocode:", len(todo), flush=True)
+    parcel, search = (kakao_parcel, kakao_search) if KAKAO else (by_parcel, by_search)
+    print("to geocode:", len(todo), "with", "kakao" if KAKAO else "vworld", flush=True)
     for i, r in enumerate(todo, 1):
         gu = GU.get(r["code"], "")
-        how, pt = "parcel", by_parcel(gu, r["dong"], r["jibun"])
+        how, pt = "parcel", parcel(gu, r["dong"], r["jibun"])
         if pt is None:
-            how, pt = "search", by_search(gu, r["dong"], r["complex"])
+            how, pt = "search", search(gu, r["dong"], r["complex"])
         if pt is None:
             how = "fail"
         done[(r["code"], r["dong"], r["complex"])] = {

@@ -184,7 +184,7 @@ def main():
             r["_i"] = i
             i += 1
         allrows += rows
-    # 좌표 변환용 단지 주소 목록 (scripts/geocode_vworld.py 입력)
+    # 좌표 변환용 단지 주소 목록 (scripts/geocode.py 입력)
     os.makedirs(os.path.join(OUT, "geo"), exist_ok=True)
     with open(os.path.join(OUT, "geo", "complexes.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
