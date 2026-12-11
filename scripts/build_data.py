@@ -90,7 +90,7 @@ def same_complex_index(rows):
 
 def summarize(rows):
     if not rows:
-        return {"kpi": {"count": 0}, "index": [], "dongs": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
+        return {"kpi": {"count": 0}, "index": [], "dongs": [], "sggs": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
     for r in rows:
         r["ppy"] = jsround(r["price"] / (r["area"] / 3.3058))
     rows = sorted(rows, key=lambda r: (r["date"], r["_i"]), reverse=True)
@@ -132,7 +132,12 @@ def summarize(rows):
         dg[(r["code"], r["dong"])].append(r)
     dongs = [{"c": c, "d": d, "n": len(v), "ppy": jsround(statistics.median(x["ppy"] for x in v)),
               "hs": jsround(sum(1 for x in v if x["high"]) / len(v) * 1000) / 10} for (c, d), v in sorted(dg.items())]
-    return {"kpi": kpi, "index": same_complex_index(rows), "dongs": dongs, "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
+    sg = defaultdict(list)
+    for r in rows:
+        sg[r["code"]].append(r)
+    sggs = [{"c": c, "n": len(v), "ppy": jsround(statistics.median(x["ppy"] for x in v)),
+             "hs": jsround(sum(1 for x in v if x["high"]) / len(v) * 1000) / 10} for c, v in sorted(sg.items())]
+    return {"kpi": kpi, "index": same_complex_index(rows), "dongs": dongs, "sggs": sggs, "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
 
 
 def build_summary(allrows, districts, ms, totals, cancelled):

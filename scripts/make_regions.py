@@ -47,11 +47,11 @@ def main():
     for i in d["시군구코드"]:
         if not nan(d["말소일자"][i]) or not nan(d["읍면동명"][i]) or nan(d["시군구명"][i]):
             continue
-        if "출장" in d["시군구명"][i]:  # 출장소 가상 코드
+        if "출장" in d["시군구명"][i] or d["시군구명"][i].endswith("출"):  # 출장소 가상 코드 (전주시효자출 등)
             continue
         sgg[str(d["시군구코드"][i])] = d["시군구명"][i]
     # 구가 있는 시는 구 코드만 씀 (수원시 41110 대신 41111 장안구 등)
-    sgg = {c: n for c, n in sgg.items() if not any(o != c and o[:4] == c[:4] and c[4] == "0" for o in sgg)}
+    sgg = {c: n for c, n in sgg.items() if not any(o != c and o[:4] == c[:4] and sgg[o].startswith(n + " ") for o in sgg)}
     sgg = fix(sgg)
     out = []
     for s in ORDER:

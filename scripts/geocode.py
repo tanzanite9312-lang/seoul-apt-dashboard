@@ -20,10 +20,12 @@ import math
 import os
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 KAKAO = os.environ.get("KAKAO_REST_API_KEY", "")
 KEY = os.environ.get("VWORLD_API_KEY", "")
@@ -34,6 +36,10 @@ CTX = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE"))
 SRC = sys.argv[1] if len(sys.argv) > 2 else os.path.join("data", "geo", "complexes.csv")
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join("data", "geo", "coords")
 DONG = os.path.join("data", "geo", "dong", "*.json")
+SGG = os.path.join("data", "geo", "sgg", "*.json")  # 법정동 경계가 없는 시도는 시군구 경계로 검사
+THREADS = int(os.environ.get("THREADS", "4"))
+STOP = threading.Event()
+STOP_MSG = []
 MAX_KM = 1.5  # 자기 법정동 경계에서 이만큼 넘게 떨어지면 잘못 찾은 것으로 봄
 with open(os.path.join("data", "regions.json"), encoding="utf-8") as _f:
     _regions = json.load(_f)
@@ -69,10 +75,11 @@ def kakao(path, query):
             with urllib.request.urlopen(req, context=CTX, timeout=30) as r:
                 return json.load(r).get("documents", [])
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                sys.exit(f"카카오 API 인증 실패(HTTP {e.code}): REST API 키인지, 카카오맵 사용 설정이 켜져 있는지 확인하세요.")
-            if e.code == 429:
-                sys.exit("카카오 API 호출 한도를 넘었습니다(HTTP 429). 내일 다시 실행하면 이어서 합니다.")
+            if e.code in (401, 403, 429):
+                STOP_MSG.append(f"카카오 API 인증 실패(HTTP {e.code}): REST API 키인지, 카카오맵 사용 설정이 켜져 있는지 확인하세요."
+                                if e.code != 429 else "카카오 API 호출 한도를 넘었습니다(HTTP 429). 내일 다시 실행하면 이어서 합니다.")
+                STOP.set()
+                return []
             print("retry", e.code, file=sys.stderr)
         except Exception as e:
             print("retry", redact(str(e))[:100], file=sys.stderr)
@@ -152,6 +159,18 @@ def load_dongs():
     return out
 
 
+def load_sggs():
+    """시군구 코드 -> 다각형 고리 목록. 나뉜 시의 묶음 도형은 묶음 안 모든 코드에 씀."""
+    out = {}
+    for path in sorted(glob.glob(SGG)):
+        with open(path, encoding="utf-8") as f:
+            for ft in json.load(f)["features"]:
+                rings = [ring for poly in ft["geometry"]["coordinates"] for ring in poly]
+                for c in ft["properties"]["cs"]:
+                    out.setdefault(c, []).extend(rings)
+    return out
+
+
 def km_outside(rings, x, y):
     """점이 경계 안이면 0, 밖이면 가장 가까운 경계선까지 거리(km). 짧은 거리라 평면 근사."""
     kx, ky = 111.32 * math.cos(math.radians(y)), 110.57
@@ -167,9 +186,9 @@ def km_outside(rings, x, y):
     return 0.0 if inside else best
 
 
-def checker(dongs, code, dong):
-    """그 단지의 동 경계 기준 검사 함수. 경계가 없는 동(구 경계 신고 등)은 대한민국 범위만 봄."""
-    rings = dongs.get((code, dong))
+def checker(dongs, sggs, code, dong):
+    """그 단지의 법정동 경계(있으면), 없으면 시군구 경계 기준 검사 함수. 둘 다 없으면 대한민국 범위만 봄."""
+    rings = dongs.get((code, dong)) or sggs.get(code)
     return (lambda x, y: True) if not rings else (lambda x, y: km_outside(rings, x, y) <= MAX_KM)
 
 
@@ -179,11 +198,11 @@ def main():
         with open(path, encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 done[(r["code"], r["dong"], r["complex"])] = r
-    dongs = load_dongs()
+    dongs, sggs = load_dongs(), load_sggs()
     # 예전에 찾은 좌표도 동 경계 검사를 다시 해서 멀리 떨어진 것은 다시 조회
     far = 0
     for k, v in done.items():
-        if v["how"] != "fail" and not checker(dongs, k[0], k[1])(float(v["lon"]), float(v["lat"])):
+        if v["how"] != "fail" and not checker(dongs, sggs, k[0], k[1])(float(v["lon"]), float(v["lat"])):
             v.update(lon="", lat="", how="fail")
             far += 1
     if far:
@@ -193,21 +212,35 @@ def main():
                 or done[(r["code"], r["dong"], r["complex"])]["how"] == "fail"]
     parcel, search = (kakao_parcel, kakao_search) if KAKAO else (by_parcel, by_search)
     print("to geocode:", len(todo), "with", "kakao" if KAKAO else "vworld", flush=True)
-    for i, r in enumerate(todo, 1):
+    lock = threading.Lock()
+
+    def one(r):
+        if STOP.is_set():
+            return
         gu = GU.get(r["code"], "")
-        ok = checker(dongs, r["code"], r["dong"])
+        ok = checker(dongs, sggs, r["code"], r["dong"])
         how, pt = "parcel", parcel(gu, r["dong"], r["jibun"], ok)
-        if pt is None:
+        if pt is None and not STOP.is_set():
             how, pt = "search", search(gu, r["dong"], r["complex"], ok)
+        if STOP.is_set():
+            return  # 한도·인증 문제로 멈춘 단지는 기록하지 않아 다음 실행에 다시 조회
         if pt is None:
             how = "fail"
-        done[(r["code"], r["dong"], r["complex"])] = {
-            "code": r["code"], "dong": r["dong"], "complex": r["complex"],
-            "lon": f"{pt[0]:.6f}" if pt else "", "lat": f"{pt[1]:.6f}" if pt else "", "how": how}
-        if i % 200 == 0 or i == len(todo):
-            save(done)
-            print("progress", i, "/", len(todo), flush=True)
+        with lock:
+            done[(r["code"], r["dong"], r["complex"])] = {
+                "code": r["code"], "dong": r["dong"], "complex": r["complex"],
+                "lon": f"{pt[0]:.6f}" if pt else "", "lat": f"{pt[1]:.6f}" if pt else "", "how": how}
         time.sleep(0.05)
+
+    with ThreadPoolExecutor(THREADS) as ex:
+        for i, _ in enumerate(ex.map(one, todo), 1):
+            if i % 200 == 0 or i == len(todo):
+                with lock:
+                    save(done)
+                print("progress", i, "/", len(todo), flush=True)
+    if STOP.is_set():
+        save(done)
+        sys.exit(STOP_MSG[0])
     save(done)
     hows = {}
     for v in done.values():
