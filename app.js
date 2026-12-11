@@ -499,7 +499,9 @@
   const MAP_METRIC = { n: { label: '거래 건수', unit: '건', f: (v) => fmt(Math.round(v)) }, ppy: { label: '3.3㎡당 중위가', unit: '만원', f: (v) => fmt(Math.round(v)) }, hs: { label: '신고가 비중', unit: '%', f: (v) => v.toFixed(1) } };
   let mapView = null; // 구별 확대 상태 (다시 그려도 유지)
   // OpenStreetMap 타일: d3.geoMercator 축척에서 타일 줌·위치를 계산
+  const TILES = window.SITE_HOST !== 'artifact'; // 아티팩트는 외부 이미지를 막아 배경지도 없이 경계선 위에 단지 원만 그림
   const drawTiles = (layer, proj, t, W, H) => {
+    if (!TILES) return;
     const s = proj.scale() * t.k, [px, py] = proj.translate();
     const tx = t.x + t.k * px, ty = t.y + t.k * py;
     const z = Math.max(0, Math.min(19, Math.round(Math.log2(2 * Math.PI * s / 256) - (window.devicePixelRatio > 1 ? 0 : 0.35))));
@@ -598,7 +600,8 @@
       const attr = document.createElement('p'); attr.className = 'map-attr';
       const a = document.createElement('a'); a.href = 'https://www.openstreetmap.org/copyright'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '© OpenStreetMap';
       attr.append(a, document.createTextNode(' 기여자'));
-      el.append(ctl, attr);
+      el.append(ctl);
+      if (TILES) el.append(attr);
     }
     const miss = points ? points.length - pts.length : 0;
     $('map-sub').textContent = points
