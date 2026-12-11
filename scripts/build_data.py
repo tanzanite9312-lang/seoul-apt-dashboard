@@ -88,7 +88,7 @@ def same_complex_index(rows):
 
 def summarize(rows):
     if not rows:
-        return {"kpi": {"count": 0}, "index": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
+        return {"kpi": {"count": 0}, "index": [], "dongs": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
     for r in rows:
         r["ppy"] = jsround(r["price"] / (r["area"] / 3.3058))
     rows = sorted(rows, key=lambda r: (r["date"], r["_i"]), reverse=True)
@@ -125,7 +125,12 @@ def summarize(rows):
     latest = [{"date": r["date"], "district": r["district"], "dong": r["dong"], "complex": r["complex"],
                "area": r["area"], "floor": r["floor"], "built": r["built"], "price": r["price"], "ppy": r["ppy"], "high": r["high"]}
               for r in rows[:300]]
-    return {"kpi": kpi, "index": same_complex_index(rows), "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
+    dg = defaultdict(list)
+    for r in rows:
+        dg[(r["code"], r["dong"])].append(r)
+    dongs = [{"c": c, "d": d, "n": len(v), "ppy": jsround(statistics.median(x["ppy"] for x in v)),
+              "hs": jsround(sum(1 for x in v if x["high"]) / len(v) * 1000) / 10} for (c, d), v in sorted(dg.items())]
+    return {"kpi": kpi, "index": same_complex_index(rows), "dongs": dongs, "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
 
 
 def main():
@@ -143,6 +148,7 @@ def main():
                 continue
             r = to_row(it)
             r["district"] = doc["district"]
+            r["code"] = doc["lawd_cd"]
             by_gu[doc["lawd_cd"]].append(r)
     # 대량 거래: 같은 구·단지·계약일 거래 수가 BULK_MIN 이상
     cnt = defaultdict(int)

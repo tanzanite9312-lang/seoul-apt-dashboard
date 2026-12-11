@@ -2,7 +2,7 @@
   'use strict';
   const fmt = d3.format(',');
   const $ = (id) => document.getElementById(id);
-  const KEYS = ['sort', 'high', 'bulk', 'deal', 'district', 'dong', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
+  const KEYS = ['map', 'sort', 'high', 'bulk', 'deal', 'district', 'dong', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const motion = () => window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
   const byKo = (a, b) => a.localeCompare(b, 'ko');
@@ -12,14 +12,15 @@
   const guCache = new Map();
   const DETAIL_KEYS = ['sort', 'high', 'bulk', 'district', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
   const needsDetail = () => DETAIL_KEYS.some((k) => state[k] !== undefined);
-  const parseRow = (district) => (r) => {
+  let GEO = null;
+  const parseRow = (district, code) => (r) => {
     const area = +r.area_m2, price = +r.price_10k;
-    return { date: r.contract_date, month: r.contract_date.slice(0, 7), district, dong: r.dong, complex: r.complex,
+    return { date: r.contract_date, month: r.contract_date.slice(0, 7), district, code, dong: r.dong, complex: r.complex,
       area, floor: +r.floor, built: +r.built_year, price, deal: r.deal_type, bulk: r.bulk === '1', high: r.high === '1', ppy: Math.round(price / (area / 3.3058)) };
   };
   const loadGu = (d) => {
     if (!guCache.has(d.code)) {
-      const p = d3.csv(`data/gu/${d.code}.csv`, parseRow(d.name));
+      const p = d3.csv(`data/gu/${d.code}.csv`, parseRow(d.name, d.code));
       p.catch(() => guCache.delete(d.code));
       guCache.set(d.code, p);
     }
@@ -66,8 +67,7 @@
   const num = (v) => (v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
   const between = (v, lo, hi) => (lo === null || v >= lo) && (hi === null || v <= hi);
   const dealOk = (r) => (state.deal === 'all' ? true : state.deal === 'direct' ? r.deal === '직거래' : r.deal !== '직거래');
-  const filtered = (ALL) => {
-    const p = state;
+  const filtered = (ALL, p = state) => {
     let from = p.from || '', to = p.to || '';
     if (from && to && from > to) [from, to] = [to, from];
     const a0 = num(p.area_min), a1 = num(p.area_max), f0 = num(p.floor_min), f1 = num(p.floor_max);
@@ -339,7 +339,7 @@
       const c = sf === 'date' ? a.date.localeCompare(b.date) : a[sf] - b[sf];
       return (sd === 'asc' ? c : -c) || b.date.localeCompare(a.date);
     });
-    const view = { kpi: { count: rows.length }, index: [], quarterly: [], regions: [], complexes: [],
+    const view = { kpi: { count: rows.length }, index: [], dongs: [], quarterly: [], regions: [], complexes: [],
       latest: (state.high === '1' ? shown.filter((r) => r.high) : shown).slice(0, 300), tableCount: state.high === '1' ? shown.filter((r) => r.high).length : rows.length };
     if (!rows.length) return view;
     const last = new Date(sorted[0].date + 'T00:00:00Z');
@@ -359,6 +359,7 @@
       high_recent: recent.filter((r) => r.high).length
     };
     view.index = sameComplexIndex(rows);
+    view.dongs = dongAgg(rows);
     view.quarterly = groupPpy(rows, (r) => r.date.slice(0, 4) + ' Q' + (Math.floor((Number(r.date.slice(5, 7)) - 1) / 3) + 1))
       .map((d) => ({ quarter: d.name, median_ppy: d.median_ppy, count: d.count })).sort((a, b) => a.quarter.localeCompare(b.quarter));
     view.regions = groupPpy(rows, (r) => (state.district ? r.dong : r.district)).sort((a, b) => b.median_ppy - a.median_ppy);
@@ -366,6 +367,8 @@
       .map(([, v]) => v).filter((d) => state.complex || d.count >= 3).sort((a, b) => b.median_ppy - a.median_ppy).slice(0, 15);
     return view;
   };
+  const dongAgg = (rows) => d3.rollups(rows, (v) => ({ n: v.length, ppy: Math.round(median(v, (r) => r.ppy)), hs: Math.round(v.filter((r) => r.high).length / v.length * 1000) / 10 }), (r) => r.code, (r) => r.dong)
+    .flatMap(([c, ds]) => ds.map(([d, v]) => ({ c, d, ...v })));
 
   // ---------- KPIs, lead, table ----------
   const renderKpis = (k, index) => {
@@ -487,6 +490,63 @@
     tb.append(frag);
   };
 
+  // ---------- dong map ----------
+  const MAP_METRIC = { n: { label: '거래 건수', unit: '건', f: (v) => fmt(Math.round(v)) }, ppy: { label: '3.3㎡당 중위가', unit: '만원', f: (v) => fmt(Math.round(v)) }, hs: { label: '신고가 비중', unit: '%', f: (v) => v.toFixed(1) } };
+  const drawMap = (dongs) => {
+    const el = $('map');
+    const metric = MAP_METRIC[state.map] ? state.map : 'n';
+    document.querySelectorAll('.pill[data-map]').forEach((pl) => pl.setAttribute('aria-pressed', String(pl.dataset.map === metric)));
+    if (!GEO) return empty(el, '지도 경계를 불러오지 못했어요.');
+    const M = MAP_METRIC[metric];
+    $('map-title').textContent = `법정동별 ${M.label}`;
+    const byKey = new Map(dongs.map((d) => [d.c + '|' + d.d, d]));
+    const val = (d) => (!d ? null : metric !== 'n' && d.n < 5 ? null : d[metric]);
+    const vals = dongs.map(val).filter((v) => v != null).sort(d3.ascending);
+    const lo = css('--track'), hi = css('--accent');
+    const color = vals.length ? d3.scaleQuantile(vals, d3.quantize(d3.interpolateRgb(d3.interpolateRgb(lo, hi)(0.12), hi), 5)) : () => lo;
+    const selCode = state.district ? (districtByName(state.district) || {}).code : null;
+    const focus = selCode ? { type: 'FeatureCollection', features: GEO.features.filter((f) => f.properties.c === selCode) } : GEO;
+    const W = Math.max(280, el.clientWidth), H = Math.round(Math.min(Math.max(W * 0.72, 300), 560));
+    const proj = d3.geoMercator().fitExtent([[6, 6], [W - 6, H - 6]], focus.features.length ? focus : GEO);
+    const path = d3.geoPath(proj);
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', `서울 법정동별 ${M.label} 지도`);
+    const nameOf = (code) => (SUMMARY.districts.find((d) => d.code === code) || {}).name || '';
+    svg.append('g').selectAll('path').data(GEO.features).join('path')
+      .attr('class', (f) => 'dong' + (selCode && f.properties.c !== selCode ? ' dim' : '') + (state.dong && f.properties.c === selCode && f.properties.d === state.dong ? ' sel' : ''))
+      .attr('d', path)
+      .attr('fill', (f) => { const v = val(byKey.get(f.properties.c + '|' + f.properties.d)); return v == null ? lo : color(v); })
+      .on('pointerenter pointermove', (ev, f) => {
+        const d = byKey.get(f.properties.c + '|' + f.properties.d);
+        const body = d ? `거래 ${fmt(d.n)}건 · 3.3㎡당 ${d.n >= 5 ? fmt(d.ppy) + '만원' : '—'} · 신고가 ${d.n >= 5 ? d.hs.toFixed(1) + '%' : '—'}` : '조건에 맞는 거래 없음';
+        showTip(ev, `${nameOf(f.properties.c)} ${f.properties.d}`, body);
+      })
+      .on('pointerleave', hideTip)
+      .on('click', (ev, f) => {
+        hideTip();
+        const dn = nameOf(f.properties.c);
+        if (!dn) return;
+        if (state.district === dn && state.dong === f.properties.d) set({ dong: null, complex: null });
+        else set({ district: dn, dong: f.properties.d, complex: null });
+      });
+    svg.selectAll('path.sel').raise();
+    const lg = $('map-legend');
+    lg.replaceChildren();
+    if (vals.length) {
+      const breaks = [vals[0], ...color.quantiles(), vals[vals.length - 1]];
+      color.range().forEach((c, i) => {
+        const it = document.createElement('div'); it.className = 'lg-item';
+        const sw = document.createElement('span'); sw.className = 'lg-sw'; sw.style.background = c;
+        const tx = document.createElement('span'); tx.textContent = M.f(breaks[i]) + (i === color.range().length - 1 ? `~${M.f(breaks[i + 1])}${M.unit}` : '');
+        it.append(sw, tx); lg.append(it);
+      });
+    }
+    const na = document.createElement('span'); na.className = 'lg-na'; na.append(document.createElement('span'), document.createTextNode(metric === 'n' ? '거래 없음' : '거래 5건 미만·없음'));
+    lg.append(na);
+  };
+  document.querySelectorAll('.pill[data-map]').forEach((pl) => pl.addEventListener('click', () => set({ map: pl.dataset.map === 'n' ? null : pl.dataset.map })));
+
   // ---------- complex detail panel ----------
   const CP_COLORS = ['--accent', '--accent2', '--accent3', '#8a6fbf', '#c08a2b', '#5f7a8a', '#3f9e6b', '#b5651d'];
   const drawComplexPanel = (rows) => {
@@ -559,6 +619,8 @@
       const fr = filtered(rows);
       view = computeView(fr);
       view.complexRows = state.complex ? fr : [];
+      // 지도는 동·단지 선택을 빼고 칠해서 주변 동과 비교할 수 있게 함 (선택은 테두리로 표시)
+      if (state.dong || state.complex) view.dongs = dongAgg(filtered(rows, { ...state, dong: undefined, complex: undefined }));
     } else {
       busy('');
       const v = SUMMARY.variants[state.deal === 'all' ? 'all' : state.deal === 'direct' ? 'direct' : 'brokered'];
@@ -569,6 +631,7 @@
     drawHeroStat(view.index);
     renderActive();
     drawIndex(view.index || []);
+    drawMap(view.dongs || []);
     drawTrend(view.quarterly);
     drawRegion(view.regions, state.district ? 'dong' : 'district');
     drawComplex(view.complexes);
@@ -582,8 +645,9 @@
   window.addEventListener('popstate', () => { readUrl(); render(); });
 
   readUrl();
-  d3.json('data/summary.json').then((summary) => {
+  Promise.all([d3.json('data/summary.json'), d3.json('data/geo/seoul_dong.json').catch(() => null)]).then(([summary, geo]) => {
     SUMMARY = summary;
+    GEO = geo;
     $('chip-period').textContent = `${monthLabel(summary.start)}~${monthLabel(summary.end)} 계약분`;
     $('chip-asof').textContent = '기준일 ' + summary.asof;
     render();
