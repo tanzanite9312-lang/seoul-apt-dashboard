@@ -53,13 +53,13 @@
     </div>
     <div class="active" id="active" hidden><span class="active-label">적용 중</span><span id="active-chips"></span></div>
     <div class="frow">
-      <label>시·도<select id="f-sido"><option value="11">서울특별시</option></select></label>
       <label>구<select id="f-district"></select></label>
       <label>법정동<select id="f-dong"></select></label>
       <label>단지<select id="f-complex"></select></label>
       <label>계약 시작<select id="f-from"></select></label>
       <label>계약 끝<select id="f-to"></select></label>
       <label>거래 유형<select id="f-deal"><option value="">직거래 제외</option><option value="all">전체 (직거래 포함)</option><option value="direct">직거래만</option></select></label>
+      <label title="같은 날 같은 단지에서 5건 이상 신고된 거래(통매각·일괄 매각)">대량 거래<select id="f-bulk"><option value="">제외</option><option value="1">포함</option></select></label>
     </div>
     <div class="frow">
       <div class="range range-area">전용면적(㎡)<div class="presets" role="group" aria-label="평형 빠른 선택"><button type="button" class="pill" data-area="">전체</button><button type="button" class="pill" data-area="0-60">60 이하</button><button type="button" class="pill" data-area="60-85">60~85</button><button type="button" class="pill" data-area="85-">85 초과</button></div><div class="range-in"><input type="number" inputmode="decimal" min="0" step="any" data-k="area_min" placeholder="최소" aria-label="전용면적 최소"><span>~</span><input type="number" inputmode="decimal" min="0" step="any" data-k="area_max" placeholder="최대" aria-label="전용면적 최대"></div></div>
@@ -75,7 +75,28 @@
     <div class="card kpi"><h3>거래 건수</h3><div><span class="big" id="k-count">—</span><span class="unit">건</span></div></div>
     <div class="card kpi"><h3>중위 거래금액</h3><div><span class="big" id="k-median">—</span><span class="unit">억원</span></div></div>
     <div class="card kpi"><h3>전용 3.3㎡당 중위가</h3><div><span class="big" id="k-ppy">—</span><span class="unit">만원</span></div></div>
-    <div class="card kpi"><h3>최고 거래금액</h3><div><span class="big" id="k-max">—</span><span class="unit">억원</span></div></div>
+    <div class="card kpi"><h3>신고가 비중 · 최근 3개월</h3><div><span class="big" id="k-high">—</span><span class="unit">%</span></div><p class="kpi-sub" id="k-high-sub">&nbsp;</p></div>
+  </section>
+
+  <section class="card complex-panel" id="complex-panel" hidden>
+    <div class="tablehead">
+      <div>
+        <p class="eyebrow-sm" id="cp-where">—</p>
+        <h3 class="cp-title" id="cp-title">—</h3>
+      </div>
+      <button type="button" class="btn" id="cp-close">단지 선택 해제</button>
+    </div>
+    <div class="cp-grid">
+      <div>
+        <p class="sub">평형별 요약 · 지금 걸린 기간·유형 조건 기준</p>
+        <div class="tablewrap"><table class="table cp-table"><thead><tr><th>전용</th><th class="num">거래</th><th class="num">중위가(억)</th><th class="num">최고가(억)</th><th class="num">최근 거래</th></tr></thead><tbody id="cp-rows"></tbody></table></div>
+      </div>
+      <div>
+        <p class="sub">거래 하나하나 · 색은 평형, 테두리 굵은 점은 신고가 · 점 위에 올리면 내용이 보입니다</p>
+        <div class="chart" id="cp-chart"></div>
+        <p class="legend" id="cp-legend"></p>
+      </div>
+    </div>
   </section>
 
   <section class="card chartcard" id="index-card">
@@ -108,6 +129,7 @@
   <section class="card" id="trades-card">
     <div class="tablehead">
       <h3>거래 내역</h3>
+      <div class="table-tools"><button type="button" class="pill" id="t-high" aria-pressed="false">신고가만</button></div>
       <p class="sub"><span id="t-sort">최신순</span> · <span id="t-count">—</span>건 중 300건 표시 · 열 제목을 누르면 정렬 · 전체는 CSV 내보내기</p>
     </div>
     <div class="tablewrap">
@@ -123,6 +145,8 @@
     <p>전용 3.3㎡당 가격은 거래금액을 전용면적(㎡)÷3.3058로 나눈 값입니다(만원). 중위가는 거래를 가격순으로 세웠을 때 가운데 값입니다.</p>
     <p>"최근 3개월"과 "1년 전 같은 기간"은 선택한 조건에서 가장 최근 계약일을 기준으로 계산합니다.</p>
     <p>동일 단지·평형 가격지수: 같은 구·단지·전용면적(1㎡ 단위)을 한 묶음으로 보고, 이웃한 두 분기에 모두 거래가 있는 묶음끼리 3.3㎡당 중위가의 변화율을 구한 뒤, 거래 수 가중 중앙값을 다음 분기로 이어 붙였습니다(첫 분기 = 100). 동·호수 정보가 없어 같은 집의 반복 매매를 추적하는 방식은 아니며, 층·향 차이는 그대로 남습니다. 비교할 묶음이 없는 분기는 비워 둡니다.</p>
+    <p>신고가: 2024년 1월 이후 같은 단지·같은 전용면적(1㎡ 단위) 중개거래 중 그때까지의 최고가를 넘은 거래입니다. 이전 거래가 있어야 하며, 직거래와 대량 거래는 기준에서도 판정에서도 뺍니다. 데이터가 2024년부터라 '역대 최고가'와는 다릅니다.</p>
+    <p>대량 거래: 같은 날 같은 단지에서 5건 이상 신고된 거래로, 통매각·일괄 매각이 대부분이라 기본으로 뺍니다(전체의 약 2.5%).</p>
     <p>숫자 범위 필터는 최소·최대 값을 포함하며, 한쪽만 넣으면 그쪽만 제한합니다. 지하층은 음수입니다.</p>
     <p>기본값은 직거래를 뺀 중개거래만입니다. 직거래에는 가족 간 거래처럼 시세와 동떨어진 가격이 많아 중위가를 왜곡하기 쉽습니다. "거래 유형"에서 포함하거나 직거래만 볼 수 있습니다.</p>
     <p>첫 화면은 서울 전체 요약 파일만 받습니다. 구를 고르면 그 구의 거래 파일을, 구 없이 기간·범위 필터를 쓰면 25개 구 파일을 모두 받습니다(처음 한 번, 수 MB).</p>

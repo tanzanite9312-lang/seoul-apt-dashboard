@@ -8,6 +8,7 @@
   --accent2: #1b9aaa;
   --accent3: #62b6e6;
   --track: #e6eef6;
+  --hot: #d6455d;
   --grid: #e3eaf1;
   --shadow: 0 10px 30px -12px rgba(15, 34, 51, .18);
   --radius: 14px;
@@ -25,6 +26,7 @@
   --accent2: #49b2c2;
   --accent3: #81cffe;
   --track: #1d2a36;
+  --hot: #ff7a8f;
   --grid: #22303c;
   --shadow: 0 10px 30px -12px rgba(0, 0, 0, .6);
   color-scheme: dark;
@@ -140,3 +142,15 @@ body.busy .kpis, body.busy .charts, body.busy #trades-card { opacity: .55; trans
 .notes p { font-size: 12px; color: var(--muted); }
 .foot { font-size: 12px; color: var(--muted); text-align: center; }
 @media (max-width: 480px) { .hero { padding: 20px; } .big { font-size: 26px; } }
+
+.kpi-sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.complex-panel[hidden] { display: none; }
+.complex-panel { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); box-shadow: var(--shadow); }
+.eyebrow-sm { margin: 0; font-size: 12px; color: var(--accent); font-weight: 700; letter-spacing: .04em; }
+.cp-title { font-family: var(--serif); font-size: clamp(20px, 3vw, 28px) !important; margin: 2px 0 8px !important; }
+.cp-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .cp-grid { grid-template-columns: minmax(0, 1fr); } }
+.cp-table td:first-child { display: flex; align-items: center; gap: 6px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.table-tools { display: flex; gap: 6px; margin-left: auto; }
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--hot) 16%, transparent); color: var(--hot); font-weight: 700; }

@@ -18,7 +18,8 @@ from collections import defaultdict
 
 CACHE = sys.argv[1] if len(sys.argv) > 1 else ".cache"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "data"
-COLS = ["contract_date", "dong", "complex", "area_m2", "floor", "built_year", "price_10k", "deal_type"]
+COLS = ["contract_date", "dong", "complex", "area_m2", "floor", "built_year", "price_10k", "deal_type", "bulk", "high"]
+BULK_MIN = 5  # 같은 날·같은 단지 거래가 이 수 이상이면 대량(일괄) 거래로 봄
 
 
 def jsround(x):
@@ -93,7 +94,8 @@ def summarize(rows):
     rows = sorted(rows, key=lambda r: (r["date"], r["_i"]), reverse=True)
     last = datetime.date.fromisoformat(rows[0]["date"])
     back = lambda d: (last - datetime.timedelta(days=d)).isoformat()
-    recent = [r["ppy"] for r in rows if r["date"] > back(91)]
+    recent_rows = [r for r in rows if r["date"] > back(91)]
+    recent = [r["ppy"] for r in recent_rows]
     prev = [r["ppy"] for r in rows if back(456) < r["date"] <= back(365)]
     pr = jsround(statistics.median(recent)) if recent else None
     pp = statistics.median(prev) if prev else None
@@ -104,6 +106,8 @@ def summarize(rows):
         "max_eok": max(r["price"] for r in rows) / 10000,
         "recent_ppy": pr,
         "yoy_pct": jsround((pr / pp - 1) * 1000) / 10 if pr is not None and pp else None,
+        "high_share": jsround(sum(1 for r in recent_rows if r["high"]) / len(recent_rows) * 1000) / 10 if recent_rows else None,
+        "high_recent": sum(1 for r in recent_rows if r["high"]),
     }
 
     def groups(keyf):
@@ -119,7 +123,7 @@ def summarize(rows):
     complexes = sorted(({"district": k[0], "complex": k[1], **v} for k, v in cx.items() if v["count"] >= 3),
                        key=lambda d: -d["median_ppy"])[:15]
     latest = [{"date": r["date"], "district": r["district"], "dong": r["dong"], "complex": r["complex"],
-               "area": r["area"], "floor": r["floor"], "built": r["built"], "price": r["price"], "ppy": r["ppy"]}
+               "area": r["area"], "floor": r["floor"], "built": r["built"], "price": r["price"], "ppy": r["ppy"], "high": r["high"]}
               for r in rows[:300]]
     return {"kpi": kpi, "index": same_complex_index(rows), "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
 
@@ -140,6 +144,23 @@ def main():
             r = to_row(it)
             r["district"] = doc["district"]
             by_gu[doc["lawd_cd"]].append(r)
+    # 대량 거래: 같은 구·단지·계약일 거래 수가 BULK_MIN 이상
+    cnt = defaultdict(int)
+    for cd, rows in by_gu.items():
+        for r in rows:
+            cnt[(cd, r["complex"], r["date"])] += 1
+    # 신고가: 2024년 이후 같은 단지·전용면적(1㎡) 중개거래 최고가 경신 (직거래·대량 거래 제외, 이전 거래가 있어야 함)
+    for cd, rows in by_gu.items():
+        best = {}
+        for r in sorted(rows, key=lambda r: (r["date"], r["price"])):
+            r["bulk"] = cnt[(cd, r["complex"], r["date"])] >= BULK_MIN
+            r["high"] = False
+            if r["bulk"] or r["deal_type"] == "직거래":
+                continue
+            k = (r["complex"], jsround(r["area"]))
+            if k in best and r["price"] > best[k]:
+                r["high"] = True
+            best[k] = max(best.get(k, 0), r["price"])
     os.makedirs(os.path.join(OUT, "gu"), exist_ok=True)
     allrows, districts, i = [], [], 0
     for cd in sorted(by_gu, key=lambda c: names[c]):
@@ -148,7 +169,8 @@ def main():
             w = csv.writer(f)
             w.writerow(COLS)
             for r in rows:
-                w.writerow([r["date"], r["dong"], r["complex"], fmt_area(r["area"]), r["floor"], r["built"], r["price"], r["deal_type"]])
+                w.writerow([r["date"], r["dong"], r["complex"], fmt_area(r["area"]), r["floor"], r["built"], r["price"], r["deal_type"],
+                            "1" if r["bulk"] else "", "1" if r["high"] else ""])
         districts.append({"code": cd, "name": names[cd], "rows": len(rows)})
         for r in rows:
             r["_i"] = i
@@ -160,12 +182,15 @@ def main():
         "start": f"{ms[0][:4]}-{ms[0][4:]}", "end": f"{ms[-1][:4]}-{ms[-1][4:]}",
         "months": [f"{m[:4]}-{m[4:]}" for m in ms],
         "districts": districts,
+        "bulk_min": BULK_MIN,
         "counts": {"api_total": totals, "cancelled": cancelled, "kept": len(allrows),
+                   "bulk": sum(1 for r in allrows if r["bulk"]), "high": sum(1 for r in allrows if r["high"]),
                    "direct": sum(1 for r in allrows if r["deal_type"] == "직거래")},
         "variants": {
-            "all": summarize([dict(r) for r in allrows]),
-            "brokered": summarize([dict(r) for r in allrows if r["deal_type"] != "직거래"]),
-            "direct": summarize([dict(r) for r in allrows if r["deal_type"] == "직거래"]),
+            # 기본 화면은 대량 거래를 뺀 상태
+            "all": summarize([dict(r) for r in allrows if not r["bulk"]]),
+            "brokered": summarize([dict(r) for r in allrows if not r["bulk"] and r["deal_type"] != "직거래"]),
+            "direct": summarize([dict(r) for r in allrows if not r["bulk"] and r["deal_type"] == "직거래"]),
         },
     }
     with open(os.path.join(OUT, "summary.json"), "w", encoding="utf-8") as f:

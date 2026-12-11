@@ -21,10 +21,20 @@ jobs:
           path: .cache
           key: rtms-${{ github.run_id }}
           restore-keys: rtms-
-      - name: Fetch trades
+      - name: Check secret
         env:
           DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
-        run: python scripts/fetch_seoul.py data/seoul_trades.csv
+        run: |
+          if [ -z "$DATA_GO_KR_SERVICE_KEY" ]; then
+            echo "::error::Add the DATA_GO_KR_SERVICE_KEY repository secret to enable refreshes."
+            exit 1
+          fi
+      - name: Fetch raw trades
+        env:
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+        run: python scripts/fetch_seoul.py
+      - name: Build data files
+        run: python scripts/build_data.py .cache data
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"
