@@ -22,7 +22,7 @@
     </div>
     <div class="hero-grid">
       <div class="hero-text">
-        <h1 class="title">서울 아파트 매매 실거래가</h1>
+        <h1 class="title" id="title">서울 아파트 매매 실거래가</h1>
         <p class="lead" id="lead">데이터를 불러오는 중…</p>
       </div>
       <a class="hero-stat" href="#index-card" aria-label="동일 단지·평형 가격지수 차트로 이동">
@@ -34,7 +34,7 @@
     </div>
     <ul class="chips" aria-label="데이터 출처">
       <li>출처: 국토교통부 아파트 매매 실거래가 (공공데이터포털)</li>
-      <li>서울특별시 25개 구</li>
+      <li id="chip-region">서울특별시 25개 구</li>
       <li>해제 거래 제외</li>
       <li id="chip-deal">직거래 제외</li>
       <li id="chip-period">기간 —</li>
@@ -53,7 +53,8 @@
     </div>
     <div class="active" id="active" hidden><span class="active-label">적용 중</span><span id="active-chips"></span></div>
     <div class="frow">
-      <label>구<select id="f-district"></select></label>
+      <label hidden>시도<select id="f-sido"></select></label>
+      <label><span id="f-district-label">구</span><select id="f-district"></select></label>
       <label>법정동<select id="f-dong"></select></label>
       <label>단지<select id="f-complex"></select></label>
       <label>계약 시작<select id="f-from"></select></label>
@@ -150,7 +151,7 @@
     </div>
     <div class="tablewrap">
       <table class="table">
-        <thead><tr><th><button type="button" class="sort" data-sort="date">계약일</button></th><th>구</th><th>법정동</th><th>단지</th><th class="num"><button type="button" class="sort" data-sort="area">전용(㎡)</button></th><th class="num"><button type="button" class="sort" data-sort="floor">층</button></th><th class="num"><button type="button" class="sort" data-sort="built">건축년도</button></th><th class="num"><button type="button" class="sort" data-sort="price">거래금액(억)</button></th><th class="num"><button type="button" class="sort" data-sort="ppy">3.3㎡당(만원)</button></th></tr></thead>
+        <thead><tr><th><button type="button" class="sort" data-sort="date">계약일</button></th><th id="th-district">구</th><th>법정동</th><th>단지</th><th class="num"><button type="button" class="sort" data-sort="area">전용(㎡)</button></th><th class="num"><button type="button" class="sort" data-sort="floor">층</button></th><th class="num"><button type="button" class="sort" data-sort="built">건축년도</button></th><th class="num"><button type="button" class="sort" data-sort="price">거래금액(억)</button></th><th class="num"><button type="button" class="sort" data-sort="ppy">3.3㎡당(만원)</button></th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>

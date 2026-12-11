@@ -32,7 +32,7 @@ jobs:
       - name: Fetch raw trades
         env:
           DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
-        run: python scripts/fetch_seoul.py
+        run: python scripts/fetch_trades.py
       - name: Build data files
         run: python scripts/build_data.py .cache data
       - name: Geocode new complexes

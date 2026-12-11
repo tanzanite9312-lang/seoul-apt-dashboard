@@ -43,7 +43,7 @@
 | `data/geo/complexes.csv` | 단지 목록(구 코드, 법정동, 단지, 지번, 거래 수). `build_data.py`가 만듦 |
 | `data/geo/complex_coords.csv` | 단지 좌표(`code, dong, complex, lon, lat, how`). `scripts/geocode.py`가 만듦 |
 | `data/gu/<법정동코드>.csv` | 구별 거래. 구를 고르거나 상세 필터를 쓸 때만 받음 |
-| `scripts/fetch_seoul.py` | API 원본 수집 → `.cache/raw/` (구·월별 JSON, 모든 필드) |
+| `scripts/fetch_trades.py` | API 원본 수집 → `.cache/raw/` (구·월별 JSON, 모든 필드) |
 | `scripts/build_data.py` | 원본 → `data/` (API 호출 없음) |
 | `scripts/geocode.py` | 단지 지번 → 좌표 (카카오 로컬 API, 새 단지만 조회) |
 | `.github/workflows/refresh-data.yml` | 매월 자동 갱신 |
@@ -52,7 +52,7 @@
 
 ```bash
 export DATA_GO_KR_SERVICE_KEY=발급받은_일반인증키
-python scripts/fetch_seoul.py            # 25개 구 × 개월 수만큼 호출
+python scripts/fetch_trades.py            # 25개 구 × 개월 수만큼 호출
 python scripts/build_data.py .cache data
 ```
 
