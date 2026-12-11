@@ -136,6 +136,7 @@ def summarize(rows):
 def main():
     by_gu = defaultdict(list)
     names, totals, cancelled, months = {}, 0, 0, set()
+    addr = defaultdict(lambda: defaultdict(int))  # (code, dong, complex) -> jibun -> 건수
     for path in sorted(glob.glob(os.path.join(CACHE, "raw", "*.json"))):
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
@@ -143,6 +144,7 @@ def main():
         months.add(doc["ym"])
         for it in doc["items"]:
             totals += 1
+            addr[(doc["lawd_cd"], it.get("umdNm", ""), it.get("aptNm", ""))][it.get("jibun", "")] += 1
             if it.get("cdealType", "").strip():
                 cancelled += 1
                 continue
@@ -182,6 +184,14 @@ def main():
             r["_i"] = i
             i += 1
         allrows += rows
+    # 좌표 변환용 단지 주소 목록 (scripts/geocode_vworld.py 입력)
+    os.makedirs(os.path.join(OUT, "geo"), exist_ok=True)
+    with open(os.path.join(OUT, "geo", "complexes.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["code", "dong", "complex", "jibun", "trades"])
+        for k in sorted(addr):
+            jb = max(addr[k].items(), key=lambda kv: kv[1])[0]
+            w.writerow([*k, jb, sum(addr[k].values())])
     ms = sorted(months)
     summary = {
         "asof": datetime.date.today().isoformat(),
