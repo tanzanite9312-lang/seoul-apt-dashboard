@@ -4,6 +4,7 @@
   "name": "서울특별시",
   "short": "서울",
   "live": true,
+  "dong_map": true,
   "districts": [
    {
     "code": "11110",
@@ -111,7 +112,8 @@
   "code": "41",
   "name": "경기도",
   "short": "경기",
-  "live": false,
+  "live": true,
+  "dong_map": false,
   "districts": [
    {
     "code": "41111",
@@ -307,7 +309,8 @@
   "code": "28",
   "name": "인천광역시",
   "short": "인천",
-  "live": false,
+  "live": true,
+  "dong_map": false,
   "districts": [
    {
     "code": "28125",
@@ -360,6 +363,7 @@
   "name": "부산광역시",
   "short": "부산",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "26110",
@@ -432,6 +436,7 @@
   "name": "대구광역시",
   "short": "대구",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "27110",
@@ -476,6 +481,7 @@
   "name": "광주광역시",
   "short": "광주",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "29110",
@@ -504,6 +510,7 @@
   "name": "대전광역시",
   "short": "대전",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "30110",
@@ -532,6 +539,7 @@
   "name": "울산광역시",
   "short": "울산",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "31110",
@@ -560,6 +568,7 @@
   "name": "세종특별자치시",
   "short": "세종",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "36110",
@@ -572,6 +581,7 @@
   "name": "강원특별자치도",
   "short": "강원",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "51110",
@@ -652,6 +662,7 @@
   "name": "충청북도",
   "short": "충북",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "43111",
@@ -716,6 +727,7 @@
   "name": "충청남도",
   "short": "충남",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "44131",
@@ -788,6 +800,7 @@
   "name": "전북특별자치도",
   "short": "전북",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "52111",
@@ -856,6 +869,7 @@
   "name": "전라남도",
   "short": "전남",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "46110",
@@ -952,6 +966,7 @@
   "name": "경상북도",
   "short": "경북",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "47111",
@@ -1052,6 +1067,7 @@
   "name": "경상남도",
   "short": "경남",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "48121",
@@ -1148,6 +1164,7 @@
   "name": "제주특별자치도",
   "short": "제주",
   "live": false,
+  "dong_map": false,
   "districts": [
    {
     "code": "50110",

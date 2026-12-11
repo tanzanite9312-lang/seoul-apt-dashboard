@@ -545,7 +545,9 @@
     const lo = css('--track'), hi = css('--accent');
     const color = vals.length ? d3.scaleQuantile(vals, d3.quantize(d3.interpolateRgb(d3.interpolateRgb(lo, hi)(0.12), hi), 5)) : () => lo;
     const selCode = state.district ? (districtByName(state.district) || {}).code : null;
-    const focus = selCode ? { type: 'FeatureCollection', features: SHAPES.features.filter((f) => inSel(f, selCode)) } : SHAPES;
+    // 시군구 지도는 거래가 있는 곳에 맞춤 (인천 옹진군처럼 거래 없는 먼 섬이 화면을 줄이지 않게)
+    const withTrades = dongMode ? SHAPES : { type: 'FeatureCollection', features: SHAPES.features.filter((f) => f.properties.cs.some((c) => SUMMARY.districts.some((d) => d.code === c))) };
+    const focus = selCode ? { type: 'FeatureCollection', features: SHAPES.features.filter((f) => inSel(f, selCode)) } : withTrades.features.length ? withTrades : SHAPES;
     const W = Math.max(280, el.clientWidth), H = Math.round(Math.min(Math.max(W * 0.72, 300), 560));
     const proj = d3.geoMercator().fitExtent([[6, 6], [W - 6, H - 6]], focus.features.length ? focus : SHAPES);
     const path = d3.geoPath(proj);
@@ -582,10 +584,17 @@
       const polys = (f) => (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates);
       const gus = dongMode
         ? d3.groups(SHAPES.features, (f) => f.properties.c).map(([c, fs]) => ({ c, xy: path.centroid({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: fs.flatMap(polys) } }) }))
-        : SHAPES.features.filter((f) => f.properties.c && path.area(f) > 500).map((f) => ({ c: f.properties.c, xy: path.centroid(f) }));
+        : SHAPES.features.filter((f) => f.properties.c && path.area(f) > 300).sort((a, b) => path.area(b) - path.area(a)).map((f) => ({ c: f.properties.c, xy: path.centroid(f) }));
       const short = (n) => (dongMode ? n.replace(/구$/, W < 520 ? '' : '구') : n.split(' ').pop());
-      g.append('g').attr('class', 'map-label gu').selectAll('text').data(gus).join('text')
-        .attr('x', (d) => d.xy[0]).attr('y', (d) => d.xy[1]).text((d) => short(nameOf(d.c)));
+      // 겹치는 이름은 뺌 (넓은 지역 먼저)
+      const placed = [];
+      const labels = gus.map((d) => ({ ...d, t: short(nameOf(d.c)) })).filter((d) => d.t && Number.isFinite(d.xy[0])).filter((d) => {
+        const w = d.t.length * 11 + 4, h = 14, box = [d.xy[0] - w / 2, d.xy[1] - h / 2, d.xy[0] + w / 2, d.xy[1] + h / 2];
+        if (placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
+        placed.push(box); return true;
+      });
+      g.append('g').attr('class', 'map-label gu').selectAll('text').data(labels).join('text')
+        .attr('x', (d) => d.xy[0]).attr('y', (d) => d.xy[1]).text((d) => d.t);
     }
     const pts = (points || []).filter((p) => p.xy);
     if (points) {
@@ -629,7 +638,8 @@
     const miss = points ? points.length - pts.length : 0;
     $('map-sub').textContent = points
       ? `지금 걸린 조건 기준 · 원 하나가 단지(크기 = 거래 건수${metric === 'n' ? '' : `, 색 = 단지 ${M.label}, 거래 3건 미만은 회색`}) · 원을 누르면 단지 상세 · +/− 버튼, Ctrl+휠, 두 손가락으로 확대하고 끌어서 이동` + (miss ? ` · 좌표 없는 단지 ${fmt(miss)}곳 빠짐` : '')
-      : `지금 걸린 조건 기준 · ${dongMode ? '동' : U()}을 누르면 그 ${dongMode ? '동' : U()}으로 좁혀집니다${dongMode ? ` · ${U()}를 고르면 그 ${U()}로 확대되고` : ' ·'} 단지가 원으로 표시됩니다`;
+      : dongMode ? `지금 걸린 조건 기준 · 동을 누르면 그 동으로 좁혀집니다 · ${U()}를 고르면 그 ${U()}로 확대되고 단지가 원으로 표시됩니다`
+        : `지금 걸린 조건 기준 · ${U()}를 누르면 그 ${U()}로 확대되고 단지가 원으로 표시됩니다`;
     const lg = $('map-legend');
     lg.replaceChildren();
     if (vals.length && !(points && metric === 'n')) { // 단지 원 + 거래 건수일 때는 원 크기가 곧 범례
@@ -761,7 +771,7 @@
   // 시도별 파일: 요약, 법정동 경계(있으면), 단지 좌표
   const loadSido = (r) => {
     if (!sidoCache.has(r.code)) {
-      const p = Promise.all([d3.json(`data/summary/${r.code}.json`), d3.json(`data/geo/dong/${r.code}.json`).catch(() => null),
+      const p = Promise.all([d3.json(`data/summary/${r.code}.json`), r.dong_map ? d3.json(`data/geo/dong/${r.code}.json`).catch(() => null) : null,
         d3.csv(`data/geo/coords/${r.code}.csv`).catch(() => [])]).then(async ([summary, geo, coords]) => ({ summary, geo,
         sgg: geo ? null : await d3.json(`data/geo/sgg/${r.code}.json`).catch(() => null),
         coords: new Map(coords.filter((c) => c.how !== 'fail' && c.lon).map((c) => [c.code + '|' + c.dong + '|' + c.complex, [+c.lon, +c.lat]])) }));

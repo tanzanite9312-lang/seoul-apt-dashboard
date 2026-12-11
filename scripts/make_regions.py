@@ -18,7 +18,8 @@ SIDO = {"11": ("서울특별시", "서울"), "26": ("부산광역시", "부산")
         "47": ("경상북도", "경북"), "48": ("경상남도", "경남"), "50": ("제주특별자치도", "제주"),
         "51": ("강원특별자치도", "강원"), "52": ("전북특별자치도", "전북")}
 ORDER = ["11", "41", "28", "26", "27", "29", "30", "31", "36", "51", "43", "44", "52", "46", "47", "48", "50"]
-LIVE = {"11"}  # 화면에 보이는 시도. 단계마다 늘림
+DONG_MAP = {"11"}  # 법정동 경계(data/geo/dong)가 있는 시도
+LIVE = {"11", "41", "28"}  # 화면에 보이는 시도. 단계마다 늘림 (1단계: 수도권)
 
 
 def fix(sgg):
@@ -57,7 +58,7 @@ def main():
     for s in ORDER:
         name, short = SIDO[s]
         ds = sorted(((c, n) for c, n in sgg.items() if c[:2] == s), key=lambda x: x[0])
-        out.append({"code": s, "name": name, "short": short, "live": s in LIVE, "districts": [{"code": c, "name": n} for c, n in ds]})
+        out.append({"code": s, "name": name, "short": short, "live": s in LIVE, "dong_map": s in DONG_MAP, "districts": [{"code": c, "name": n} for c, n in ds]})
     path = os.path.join("data", "regions.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
