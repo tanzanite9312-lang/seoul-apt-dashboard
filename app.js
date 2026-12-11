@@ -1,0 +1,355 @@
+(() => {
+  'use strict';
+  const fmt = d3.format(',');
+  const $ = (id) => document.getElementById(id);
+  const KEYS = ['deal', 'district', 'dong', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const motion = () => window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+  const byKo = (a, b) => a.localeCompare(b, 'ko');
+
+  let SUMMARY = null;
+  let state = {};
+  const guCache = new Map();
+  const DETAIL_KEYS = ['district', 'complex', 'from', 'to', 'area_min', 'area_max', 'floor_min', 'floor_max', 'built_min', 'built_max', 'price_min', 'price_max'];
+  const needsDetail = () => DETAIL_KEYS.some((k) => state[k] !== undefined);
+  const parseRow = (district) => (r) => {
+    const area = +r.area_m2, price = +r.price_10k;
+    return { date: r.contract_date, month: r.contract_date.slice(0, 7), district, dong: r.dong, complex: r.complex,
+      area, floor: +r.floor, built: +r.built_year, price, deal: r.deal_type, ppy: Math.round(price / (area / 3.3058)) };
+  };
+  const loadGu = (d) => {
+    if (!guCache.has(d.code)) {
+      const p = d3.csv(`data/gu/${d.code}.csv`, parseRow(d.name));
+      p.catch(() => guCache.delete(d.code));
+      guCache.set(d.code, p);
+    }
+    return guCache.get(d.code);
+  };
+  const districtByName = (name) => SUMMARY.districts.find((d) => d.name === name);
+  const drawn = {};
+
+  // ---------- state <-> URL ----------
+  const readUrl = () => {
+    const q = new URLSearchParams(location.search);
+    state = {};
+    for (const k of KEYS) { const v = q.get(k); if (v !== null && v !== '') state[k] = v; }
+  };
+  const writeUrl = () => {
+    const q = new URLSearchParams();
+    for (const k of KEYS) if (state[k] !== undefined && state[k] !== '') q.set(k, state[k]);
+    const s = q.toString();
+    history.replaceState(null, '', s ? '?' + s : location.pathname);
+  };
+  const set = (patch) => {
+    for (const [k, v] of Object.entries(patch)) { if (v === null || v === undefined || v === '') delete state[k]; else state[k] = String(v); }
+    writeUrl();
+    render();
+  };
+
+  // ---------- theme ----------
+  const themeBtn = $('theme-toggle');
+  const currentTheme = () => document.documentElement.dataset.theme || 'light';
+  const paintThemeBtn = () => { themeBtn.textContent = currentTheme() === 'dark' ? '☀️ 라이트' : '🌙 다크'; };
+  themeBtn.addEventListener('click', () => {
+    const t = currentTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem('theme', t); } catch (e) {}
+    paintThemeBtn();
+    render();
+  });
+  paintThemeBtn();
+
+  // ---------- filtering ----------
+  const num = (v) => (v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const between = (v, lo, hi) => (lo === null || v >= lo) && (hi === null || v <= hi);
+  const dealOk = (r) => (state.deal === 'all' ? true : state.deal === 'direct' ? r.deal === '직거래' : r.deal !== '직거래');
+  const filtered = (ALL) => {
+    const p = state;
+    let from = p.from || '', to = p.to || '';
+    if (from && to && from > to) [from, to] = [to, from];
+    const a0 = num(p.area_min), a1 = num(p.area_max), f0 = num(p.floor_min), f1 = num(p.floor_max);
+    const b0 = num(p.built_min), b1 = num(p.built_max), p0 = num(p.price_min), p1 = num(p.price_max);
+    return ALL.filter((r) => dealOk(r) && (!p.district || r.district === p.district) && (!p.dong || r.dong === p.dong)
+      && (!p.complex || r.complex === p.complex)
+      && (!from || r.month >= from) && (!to || r.month <= to)
+      && between(r.area, a0, a1) && between(r.floor, f0, f1) && between(r.built, b0, b1)
+      && between(r.price / 10000, p0, p1));
+  };
+  const median = (rows, f) => d3.median(rows, f);
+  const groupPpy = (rows, key) => d3.rollups(rows, (v) => ({ median_ppy: Math.round(median(v, (r) => r.ppy)), count: v.length }), key)
+    .map(([name, v]) => ({ name, ...v }));
+
+  // ---------- controls ----------
+  const fillSelect = (sel, allLabel, names, current, label) => {
+    sel.replaceChildren(new Option(allLabel, ''), ...names.map((n) => new Option(label ? label(n) : n, n)));
+    sel.value = names.includes(current) ? current : '';
+  };
+  const monthLabel = (m) => m.slice(0, 4) + '년 ' + Number(m.slice(5, 7)) + '월';
+  const renderControls = (inD) => {
+    const districts = SUMMARY.districts.map((d) => d.name).sort(byKo);
+    fillSelect($('f-district'), '전체', districts, state.district);
+    $('f-deal').value = ['all', 'direct'].includes(state.deal) ? state.deal : '';
+    fillSelect($('f-dong'), state.district ? '전체' : '구를 먼저 고르세요', Array.from(new Set(inD.map((r) => r.dong))).sort(byKo), state.dong);
+    $('f-dong').disabled = !state.district;
+    const inDong = inD.filter((r) => !state.dong || r.dong === state.dong);
+    fillSelect($('f-complex'), state.district ? '전체' : '구를 먼저 고르세요', Array.from(new Set(inDong.map((r) => r.complex))).sort(byKo), state.complex);
+    $('f-complex').disabled = !state.district;
+    const months = SUMMARY.months;
+    fillSelect($('f-from'), '처음부터', months, state.from, monthLabel);
+    fillSelect($('f-to'), '마지막까지', months, state.to, monthLabel);
+    document.querySelectorAll('input[data-k]').forEach((inp) => {
+      if (document.activeElement === inp) return;
+      inp.value = state[inp.dataset.k] ?? '';
+    });
+  };
+  $('f-district').addEventListener('change', (e) => set({ district: e.target.value, dong: null, complex: null }));
+  $('f-dong').addEventListener('change', (e) => set({ dong: e.target.value, complex: null }));
+  $('f-complex').addEventListener('change', (e) => set({ complex: e.target.value }));
+  $('f-from').addEventListener('change', (e) => set({ from: e.target.value }));
+  $('f-to').addEventListener('change', (e) => set({ to: e.target.value }));
+  $('f-deal').addEventListener('change', (e) => set({ deal: e.target.value }));
+  document.querySelectorAll('input[data-k]').forEach((inp) => inp.addEventListener('change', () => {
+    const t = inp.value.trim();
+    set({ [inp.dataset.k]: t === '' || !Number.isFinite(Number(t)) ? null : Number(t) });
+  }));
+  $('reset').addEventListener('click', () => { state = {}; writeUrl(); render(); });
+
+  const flash = (text) => { const m = $('msg'); m.textContent = text; m.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { m.hidden = true; }, 2500); };
+  $('copy-link').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.href); flash('지금 조건이 담긴 링크를 복사했어요.'); }
+    catch (e) { flash('복사하지 못했어요. 주소창의 링크를 그대로 공유하세요.'); }
+  });
+  $('export').addEventListener('click', async () => {
+    flash('내보낼 거래를 준비하는 중…');
+    const rows = filtered(await detailRows()).sort((a, b) => b.date.localeCompare(a.date));
+    const esc = (v) => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+    const head = ['계약일', '구', '법정동', '단지명', '전용면적(㎡)', '층', '건축년도', '거래금액(만원)', '전용3.3㎡당(만원)'];
+    const lines = [head].concat(rows.map((r) => [r.date, r.district, r.dong, r.complex, r.area, r.floor, r.built, r.price, r.ppy])).map((a) => a.map(esc).join(','));
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `seoul_apt_trades_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    flash(`${fmt(rows.length)}건을 CSV로 저장했어요.`);
+  });
+
+  // ---------- tooltip ----------
+  const tip = $('tip');
+  const showTip = (ev, title, body) => {
+    tip.replaceChildren();
+    const b = document.createElement('b'); b.textContent = title;
+    const s = document.createElement('span'); s.textContent = body;
+    tip.append(b, document.createElement('br'), s);
+    tip.hidden = false;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.min(window.innerWidth - w - 8, Math.max(8, ev.clientX - w / 2)) + 'px';
+    tip.style.top = Math.max(8, ev.clientY - h - 14) + 'px';
+  };
+  const hideTip = () => { tip.hidden = true; };
+
+  // ---------- charts ----------
+  const empty = (el, text) => { el.replaceChildren(); const p = document.createElement('p'); p.className = 'empty'; p.textContent = text; el.append(p); };
+  const gradient = (svg, id, c0, c1, vertical) => {
+    const g = svg.append('defs').append('linearGradient').attr('id', id)
+      .attr('x1', 0).attr('y1', 0).attr('x2', vertical ? 0 : 1).attr('y2', vertical ? 1 : 0);
+    g.append('stop').attr('offset', '0%').attr('stop-color', c0).attr('stop-opacity', vertical ? 0.3 : 1);
+    g.append('stop').attr('offset', '100%').attr('stop-color', c1).attr('stop-opacity', vertical ? 0 : 1);
+    return `url(#${id})`;
+  };
+
+  const drawTrend = (data) => {
+    const el = $('trend');
+    if (!data.length) return empty(el, '조건에 맞는 거래가 없어요.');
+    el.replaceChildren();
+    const accent = css('--accent');
+    const W = Math.max(280, el.clientWidth), H = 260, m = { t: 14, r: 14, b: 28, l: 56 };
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', '분기별 전용 3.3㎡당 중위 거래가 추이(만원)');
+    const x = d3.scalePoint(data.map((d) => d.quarter), [m.l, W - m.r]).padding(0.4);
+    const lo = d3.min(data, (d) => d.median_ppy), hi = d3.max(data, (d) => d.median_ppy);
+    const y = d3.scaleLinear([lo * 0.9, hi * 1.05], [H - m.b, m.t]).nice();
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(fmt)).call((g) => g.select('.domain').remove());
+    const every = Math.ceil(data.length / Math.max(1, Math.floor((W - m.l - m.r) / 44)));
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`)
+      .call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickValues(x.domain().filter((_, i) => i % every === 0)).tickFormat((q) => q.slice(2, 4) + q.slice(5)));
+    svg.append('path').datum(data).attr('fill', gradient(svg, 'g-area', accent, accent, true))
+      .attr('d', d3.area((d) => x(d.quarter), H - m.b, (d) => y(d.median_ppy)));
+    const line = svg.append('path').datum(data).attr('fill', 'none').attr('stroke', accent).attr('stroke-width', 2.5).attr('stroke-linejoin', 'round')
+      .attr('d', d3.line((d) => x(d.quarter), (d) => y(d.median_ppy)));
+    if (!drawn.trend && motion()) {
+      const len = line.node().getTotalLength();
+      line.attr('stroke-dasharray', `${len} ${len}`).attr('stroke-dashoffset', len).transition().duration(900).attr('stroke-dashoffset', 0);
+    }
+    drawn.trend = true;
+    const dots = svg.append('g').selectAll('circle').data(data).join('circle')
+      .attr('cx', (d) => x(d.quarter)).attr('cy', (d) => y(d.median_ppy)).attr('r', 3.5)
+      .attr('fill', css('--panel')).attr('stroke', accent).attr('stroke-width', 2);
+    const step = x.step();
+    svg.append('g').selectAll('rect').data(data).join('rect')
+      .attr('x', (d) => x(d.quarter) - step / 2).attr('width', step).attr('y', m.t).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+      .on('pointerenter pointermove', (ev, d) => { dots.attr('r', (o) => (o === d ? 6 : 3.5)); showTip(ev, d.quarter, `${fmt(d.median_ppy)}만원 · ${fmt(d.count)}건`); })
+      .on('pointerleave', () => { dots.attr('r', 3.5); hideTip(); });
+  };
+
+  const drawBars = (el, key, data, aria, onPick) => {
+    if (!data.length) return false;
+    const first = !drawn[key];
+    drawn[key] = true;
+    el.replaceChildren();
+    const W = Math.max(280, el.clientWidth), row = 28, m = { t: 4, r: 112, b: 4, l: 4 };
+    const H = data.length * row + m.t + m.b;
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', aria);
+    const labels = svg.append('g').selectAll('text').data(data).join('text')
+      .attr('x', m.l).attr('y', (d, i) => m.t + i * row + row / 2).attr('dy', '0.35em').text((d) => d.name);
+    let lw = 0;
+    labels.each(function () { lw = Math.max(lw, this.getComputedTextLength()); });
+    const x0 = m.l + Math.min(lw, W * 0.45) + 10;
+    const x = d3.scaleLinear([0, d3.max(data, (d) => d.median_ppy)], [x0, Math.max(x0 + 40, W - m.r)]);
+    const bh = row - 12;
+    svg.append('g').selectAll('rect').data(data).join('rect').attr('class', 'track')
+      .attr('x', x0).attr('y', (d, i) => m.t + i * row + 6).attr('height', bh).attr('width', Math.max(1, x.range()[1] - x0)).attr('rx', bh / 2);
+    const fill = gradient(svg, 'g-' + key, css('--accent2'), css('--accent'), false);
+    const wOf = (d) => Math.max(bh, x(d.median_ppy) - x0);
+    const bars = svg.append('g').selectAll('rect').data(data).join('rect')
+      .attr('x', x0).attr('y', (d, i) => m.t + i * row + 6).attr('height', bh).attr('rx', bh / 2).attr('fill', fill);
+    if (first && motion()) bars.attr('width', 0).transition().duration(650).delay((d, i) => i * 22).attr('width', wOf);
+    else bars.attr('width', wOf);
+    svg.append('g').selectAll('text').data(data).join('text').attr('class', 'val')
+      .attr('x', (d) => x0 + wOf(d) + 6).attr('y', (d, i) => m.t + i * row + row / 2).attr('dy', '0.35em')
+      .text((d) => `${fmt(d.median_ppy)} (${fmt(d.count)})`);
+    svg.append('g').selectAll('rect').data(data).join('rect').attr('class', 'hit')
+      .attr('x', 0).attr('width', W).attr('y', (d, i) => m.t + i * row).attr('height', row)
+      .on('click', (ev, d) => { hideTip(); onPick(d); })
+      .on('pointerenter pointermove', (ev, d) => showTip(ev, d.full || d.name, `3.3㎡당 ${fmt(d.median_ppy)}만원 · ${fmt(d.count)}건`))
+      .on('pointerleave', hideTip);
+    return true;
+  };
+
+  const drawRegion = (data, level) => {
+    const el = $('region');
+    $('region-title').textContent = (level === 'dong' ? state.district + ' 법정동별' : '구별') + ' 전용 3.3㎡당 중위 거래가';
+    if (!drawBars(el, 'region', data, '지역별 전용 3.3㎡당 중위 거래가 막대 차트', (d) => {
+      if (level === 'district') set({ district: d.name, dong: null, complex: null }); else set({ dong: d.name, complex: null });
+    })) empty(el, '조건에 맞는 거래가 없어요.');
+  };
+
+  const drawComplex = (list) => {
+    const el = $('complex');
+    const data = list.map((d) => ({ ...d, name: state.district ? d.complex : d.complex + ' · ' + d.district }));
+    if (!drawBars(el, 'complex', data, '단지별 전용 3.3㎡당 중위 거래가 막대 차트', (d) => set({ district: d.district, dong: null, complex: d.complex }))) {
+      empty(el, '조건에 맞는 거래가 3건 이상인 단지가 없어요.');
+    }
+  };
+
+  // ---------- view from rows (detail) ----------
+  const computeView = (rows) => {
+    const sorted = rows.slice().sort((a, b) => b.date.localeCompare(a.date));
+    const view = { kpi: { count: rows.length }, quarterly: [], regions: [], complexes: [], latest: sorted.slice(0, 300) };
+    if (!rows.length) return view;
+    const last = new Date(sorted[0].date + 'T00:00:00Z');
+    const back = (days) => { const d = new Date(last); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); };
+    const recent = rows.filter((r) => r.date > back(91));
+    const prev = rows.filter((r) => r.date > back(456) && r.date <= back(365));
+    const pr = recent.length ? Math.round(median(recent, (r) => r.ppy)) : null;
+    const pp = prev.length ? median(prev, (r) => r.ppy) : null;
+    view.kpi = {
+      count: rows.length,
+      median_eok: Math.round(median(rows, (r) => r.price) / 100) / 100,
+      median_ppy: Math.round(median(rows, (r) => r.ppy)),
+      max_eok: d3.max(rows, (r) => r.price) / 10000,
+      recent_ppy: pr,
+      yoy_pct: pr != null && pp ? Math.round((pr / pp - 1) * 1000) / 10 : null
+    };
+    view.quarterly = groupPpy(rows, (r) => r.date.slice(0, 4) + ' Q' + (Math.floor((Number(r.date.slice(5, 7)) - 1) / 3) + 1))
+      .map((d) => ({ quarter: d.name, median_ppy: d.median_ppy, count: d.count })).sort((a, b) => a.quarter.localeCompare(b.quarter));
+    view.regions = groupPpy(rows, (r) => (state.district ? r.dong : r.district)).sort((a, b) => b.median_ppy - a.median_ppy);
+    view.complexes = d3.rollups(rows, (v) => ({ median_ppy: Math.round(median(v, (r) => r.ppy)), count: v.length, district: v[0].district, complex: v[0].complex }), (r) => r.district + '|' + r.complex)
+      .map(([, v]) => v).filter((d) => state.complex || d.count >= 3).sort((a, b) => b.median_ppy - a.median_ppy).slice(0, 15);
+    return view;
+  };
+
+  // ---------- KPIs, lead, table ----------
+  const renderKpis = (k) => {
+    $('k-count').textContent = fmt(k.count);
+    $('t-count').textContent = fmt(k.count);
+    const lead = $('lead');
+    if (!k.count) {
+      ['k-median', 'k-ppy', 'k-max'].forEach((id) => { $(id).textContent = '—'; });
+      lead.textContent = '선택한 조건에 맞는 거래가 없습니다. 필터를 넓혀 보세요.';
+      return;
+    }
+    $('k-median').textContent = k.median_eok.toFixed(2);
+    $('k-ppy').textContent = fmt(k.median_ppy);
+    $('k-max').textContent = k.max_eok.toFixed(2);
+    lead.replaceChildren();
+    const t = (s) => lead.append(document.createTextNode(s));
+    const b = (s) => { const e = document.createElement('b'); e.textContent = s; lead.append(e); };
+    t('선택한 조건의 거래는 '); b(fmt(k.count)); t('건이며, 최근 3개월 전용 3.3㎡당 중위 거래가는 '); b(k.recent_ppy == null ? '—' : fmt(k.recent_ppy)); t('만원입니다.');
+    if (k.recent_ppy != null && k.yoy_pct != null) { t(' 1년 전 같은 기간보다 '); b((k.yoy_pct > 0 ? '+' : '') + k.yoy_pct.toFixed(1) + '%'); t(' 변했습니다.'); }
+    else t(' 1년 전 같은 기간에는 비교할 거래가 없습니다.');
+  };
+  const renderTable = (latest) => {
+    const tb = $('rows');
+    tb.replaceChildren();
+    if (!latest.length) { const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = 9; td.className = 'empty'; td.textContent = '조건에 맞는 거래가 없어요.'; return; }
+    const frag = document.createDocumentFragment();
+    for (const r of latest) {
+      const tr = document.createElement('tr');
+      for (const [v, n] of [[r.date], [r.district], [r.dong], [r.complex], [r.area, 1], [r.floor, 1], [r.built, 1], [(r.price / 10000).toFixed(2), 1], [fmt(r.ppy), 1]]) {
+        const td = document.createElement('td'); td.textContent = String(v); if (n) td.className = 'num'; tr.append(td);
+      }
+      frag.append(tr);
+    }
+    tb.append(frag);
+  };
+
+  // ---------- data for the current filters ----------
+  const busy = (text) => { const l = $('loading'); l.hidden = !text; l.textContent = text || ''; document.body.classList.toggle('busy', !!text); };
+  const detailRows = async () => {
+    if (state.district) {
+      const d = districtByName(state.district);
+      return d ? loadGu(d) : [];
+    }
+    return (await Promise.all(SUMMARY.districts.map(loadGu))).flat();
+  };
+
+  let renderSeq = 0;
+  const render = async () => {
+    if (!SUMMARY) return;
+    const seq = ++renderSeq;
+    $('chip-deal').textContent = state.deal === 'all' ? '직거래 포함' : state.deal === 'direct' ? '직거래만' : '직거래 제외';
+    let view, inD = [];
+    if (needsDetail()) {
+      const pending = state.district ? !guCache.has((districtByName(state.district) || {}).code) : SUMMARY.districts.some((d) => !guCache.has(d.code));
+      if (pending) busy(state.district ? `${state.district} 거래를 불러오는 중…` : '서울 전체 상세 거래를 불러오는 중… (처음 한 번, 수 MB)');
+      let rows;
+      try { rows = await detailRows(); } catch (e) { busy(''); flash('거래 파일을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.'); return; }
+      if (seq !== renderSeq) return;
+      busy('');
+      inD = state.district ? rows : [];
+      view = computeView(filtered(rows));
+    } else {
+      busy('');
+      const v = SUMMARY.variants[state.deal === 'all' ? 'all' : state.deal === 'direct' ? 'direct' : 'brokered'];
+      view = v || computeView([]);
+    }
+    renderControls(inD);
+    renderKpis(view.kpi);
+    drawTrend(view.quarterly);
+    drawRegion(view.regions, state.district ? 'dong' : 'district');
+    drawComplex(view.complexes);
+    renderTable(view.latest);
+  };
+
+  let rt;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
+  window.addEventListener('popstate', () => { readUrl(); render(); });
+
+  readUrl();
+  d3.json('data/summary.json').then((summary) => {
+    SUMMARY = summary;
+    $('chip-period').textContent = `${monthLabel(summary.start)}~${monthLabel(summary.end)} 계약분`;
+    $('chip-asof').textContent = '기준일 ' + summary.asof;
+    render();
+  }).catch(() => { $('lead').textContent = '데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.'; });
+})();
