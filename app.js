@@ -541,7 +541,8 @@
     const inSel = (f, code) => (dongMode ? f.properties.c === code : f.properties.cs.includes(code));
     const byKey = new Map(rowsOf.map((d) => [dongMode ? d.c + '|' + d.d : d.c, d]));
     const val = (d) => (!d ? null : metric !== 'n' && d.n < 5 ? null : d[metric]);
-    const vals = rowsOf.map(val).filter((v) => v != null).sort(d3.ascending);
+    // 시군구 하나를 고른 화면(시군구 지도)에서는 색 범위를 단지 값으로 잡음. 칠할 동이 하나뿐이라서
+    const vals = (!dongMode && points && metric !== 'n' ? points.map((p) => p[metric]) : rowsOf.map(val)).filter((v) => v != null).sort(d3.ascending);
     const lo = css('--track'), hi = css('--accent');
     const color = vals.length ? d3.scaleQuantile(vals, d3.quantize(d3.interpolateRgb(d3.interpolateRgb(lo, hi)(0.12), hi), 5)) : () => lo;
     const selCode = state.district ? (districtByName(state.district) || {}).code : null;
