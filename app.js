@@ -127,6 +127,10 @@
       inp.value = state[inp.dataset.k] ?? '';
     });
   };
+  $('change-sido').addEventListener('click', () => {
+    $('filters').scrollIntoView({ behavior: motion() ? 'smooth' : 'auto', block: 'start' });
+    setTimeout(() => { $('f-sido').focus(); try { $('f-sido').showPicker(); } catch (e) {} }, motion() ? 350 : 0);
+  });
   $('f-sido').addEventListener('change', (e) => set({ sido: e.target.value === '11' ? null : e.target.value, district: null, dong: null, complex: null }));
   $('f-district').addEventListener('change', (e) => set({ district: e.target.value, dong: null, complex: null }));
   $('f-dong').addEventListener('change', (e) => set({ dong: e.target.value, complex: null }));
@@ -834,9 +838,8 @@
     return sidoCache.get(r.code).then((d) => { SIDO = r; SUMMARY = d.summary; GEO = d.geo; SGG = d.sgg; COORDS = d.coords; mapView = null; });
   };
   const paintSido = () => {
-    const title = `${SIDO.short} 아파트 매매 실거래가`;
-    $('title').textContent = title;
-    document.title = title.replace(' 매매', '');
+    $('hero-region').textContent = SIDO.name;
+    document.title = `전국 아파트 실거래가 · ${SIDO.short}`;
     $('chip-region').textContent = `${SIDO.name} ${SUMMARY.districts.length}개 ${U()}`;
     $('th-district').textContent = U();
     $('chip-period').textContent = `${monthLabel(SUMMARY.start)}~${monthLabel(SUMMARY.end)} 계약분`;
