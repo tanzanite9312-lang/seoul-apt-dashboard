@@ -179,6 +179,15 @@ body.busy .kpis, body.busy .charts, body.busy #trades-card { opacity: .55; trans
 .map .map-label text { pointer-events: none; text-anchor: middle; dominant-baseline: middle; fill: var(--fg); font-weight: 700; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
 .map .map-label.gu text { font-size: 11px; font-weight: 500; fill: color-mix(in srgb, var(--fg) 78%, transparent); }
 .map .map-label.pt-label text { dominant-baseline: auto; stroke-width: 3.5px; vector-effect: non-scaling-stroke; }
+.map-crumbs { position: absolute; top: 8px; left: 8px; right: 52px; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; pointer-events: none; }
+.map-crumbs > * { pointer-events: auto; }
+.map-crumbs:empty { display: none; }
+.map-crumbs b, .map-crumbs .crumb, .map-crumbs .crumb-back { font: inherit; font-size: 12px; line-height: 1; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 92%, transparent); color: var(--fg); box-shadow: 0 2px 8px -4px rgba(0, 0, 0, .25); backdrop-filter: blur(4px); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-crumbs b { font-weight: 700; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.map-crumbs .crumb, .map-crumbs .crumb-back { cursor: pointer; color: var(--muted); }
+.map-crumbs .crumb:hover, .map-crumbs .crumb-back:hover { color: var(--accent); border-color: var(--accent); }
+.map-crumbs .crumb-back { color: var(--accent); font-weight: 700; }
+.map-crumbs .crumb-sep { color: var(--muted); font-size: 12px; text-shadow: 0 0 3px var(--panel); }
 .map-zoom { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
 .map-zoom button { font: inherit; font-size: 16px; line-height: 1; width: 32px; height: 32px; border: 0; background: var(--panel); color: var(--fg); cursor: pointer; }
 .map-zoom button + button { border-top: 1px solid var(--line); }
