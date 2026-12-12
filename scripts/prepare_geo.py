@@ -2,7 +2,7 @@
 
 출처: 서울 열린데이터광장 '서울시 행정구역 읍면동 위치정보'(JUSO, 2015)를
       GeoJSON으로 옮긴 southkorea/seoul-maps 저장소의 단순화 버전.
-결과: data/geo/seoul_dong.json  (속성: c=구 코드 5자리, d=법정동 이름)
+결과: data/geo/dong/11.json  (속성: c=구 코드 5자리, d=법정동 이름)
 
 사용: python scripts/prepare_geo.py
 """
@@ -11,7 +11,7 @@ import os
 import urllib.request
 
 SRC = "https://raw.githubusercontent.com/southkorea/seoul-maps/master/juso/2015/json/seoul_neighborhoods_geo_simple.json"
-OUT = os.path.join("data", "geo", "seoul_dong.json")
+OUT = os.path.join("data", "geo", "dong", "11.json")
 
 
 def ring_area(ring):

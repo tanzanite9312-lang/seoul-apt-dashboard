@@ -1,8 +1,10 @@
 """원본(.cache/raw)으로 화면용 데이터 파일을 만듭니다. API를 부르지 않습니다.
 
 만드는 파일
-  data/gu/<법정동코드 5자리>.csv  구별 거래 (해제 거래 제외)
-  data/summary.json                서울 전체 첫 화면용 요약 (전체 / 직거래 제외)
+  data/gu/<시군구 코드 5자리>.csv  시군구별 거래 (해제 거래 제외)
+  data/summary/<시도 코드>.json     시도 첫 화면용 요약 (전체 / 중개 / 직거래)
+  data/geo/complexes.csv           좌표 변환용 단지 목록 (scripts/geocode.py 입력)
+원본에 있는 시도는 모두 만듭니다. 화면에 보일지는 data/regions.json의 live가 정합니다.
 
 사용: python scripts/build_data.py [CACHE_DIR] [OUT_DIR]
 """
@@ -88,7 +90,7 @@ def same_complex_index(rows):
 
 def summarize(rows):
     if not rows:
-        return {"kpi": {"count": 0}, "index": [], "dongs": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
+        return {"kpi": {"count": 0}, "index": [], "dongs": [], "sggs": [], "quarterly": [], "regions": [], "complexes": [], "latest": []}
     for r in rows:
         r["ppy"] = jsround(r["price"] / (r["area"] / 3.3058))
     rows = sorted(rows, key=lambda r: (r["date"], r["_i"]), reverse=True)
@@ -130,26 +132,53 @@ def summarize(rows):
         dg[(r["code"], r["dong"])].append(r)
     dongs = [{"c": c, "d": d, "n": len(v), "ppy": jsround(statistics.median(x["ppy"] for x in v)),
               "hs": jsround(sum(1 for x in v if x["high"]) / len(v) * 1000) / 10} for (c, d), v in sorted(dg.items())]
-    return {"kpi": kpi, "index": same_complex_index(rows), "dongs": dongs, "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
+    sg = defaultdict(list)
+    for r in rows:
+        sg[r["code"]].append(r)
+    sggs = [{"c": c, "n": len(v), "ppy": jsround(statistics.median(x["ppy"] for x in v)),
+             "hs": jsround(sum(1 for x in v if x["high"]) / len(v) * 1000) / 10} for c, v in sorted(sg.items())]
+    return {"kpi": kpi, "index": same_complex_index(rows), "dongs": dongs, "sggs": sggs, "quarterly": quarterly, "regions": regions, "complexes": complexes, "latest": latest}
+
+
+def build_summary(allrows, districts, ms, totals, cancelled):
+    return {
+        "asof": datetime.date.today().isoformat(),
+        "start": f"{ms[0][:4]}-{ms[0][4:]}", "end": f"{ms[-1][:4]}-{ms[-1][4:]}",
+        "months": [f"{m[:4]}-{m[4:]}" for m in ms],
+        "districts": districts,
+        "bulk_min": BULK_MIN,
+        "counts": {"api_total": totals, "cancelled": cancelled, "kept": len(allrows),
+                   "bulk": sum(1 for r in allrows if r["bulk"]), "high": sum(1 for r in allrows if r["high"]),
+                   "direct": sum(1 for r in allrows if r["deal_type"] == "직거래")},
+        "variants": {
+            # 기본 화면은 대량 거래를 뺀 상태
+            "all": summarize([dict(r) for r in allrows if not r["bulk"]]),
+            "brokered": summarize([dict(r) for r in allrows if not r["bulk"] and r["deal_type"] != "직거래"]),
+            "direct": summarize([dict(r) for r in allrows if not r["bulk"] and r["deal_type"] == "직거래"]),
+        },
+    }
 
 
 def main():
+    with open(os.path.join("data", "regions.json"), encoding="utf-8") as f:
+        region_names = {d["code"]: d["name"] for s in json.load(f) for d in s["districts"]}
     by_gu = defaultdict(list)
-    names, totals, cancelled, months = {}, 0, 0, set()
+    names, totals, cancelled, months = {}, defaultdict(int), defaultdict(int), set()
     addr = defaultdict(lambda: defaultdict(int))  # (code, dong, complex) -> jibun -> 건수
     for path in sorted(glob.glob(os.path.join(CACHE, "raw", "*.json"))):
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
-        names[doc["lawd_cd"]] = doc["district"]
+        cd = doc["lawd_cd"]
+        names[cd] = region_names.get(cd, doc["district"])
         months.add(doc["ym"])
         for it in doc["items"]:
-            totals += 1
-            addr[(doc["lawd_cd"], it.get("umdNm", ""), it.get("aptNm", ""))][it.get("jibun", "")] += 1
+            totals[cd[:2]] += 1
+            addr[(cd, it.get("umdNm", ""), it.get("aptNm", ""))][it.get("jibun", "")] += 1
             if it.get("cdealType", "").strip():
-                cancelled += 1
+                cancelled[cd[:2]] += 1
                 continue
             r = to_row(it)
-            r["district"] = doc["district"]
+            r["district"] = names[cd]
             r["code"] = doc["lawd_cd"]
             by_gu[doc["lawd_cd"]].append(r)
     # 대량 거래: 같은 구·단지·계약일 거래 수가 BULK_MIN 이상
@@ -170,7 +199,7 @@ def main():
                 r["high"] = True
             best[k] = max(best.get(k, 0), r["price"])
     os.makedirs(os.path.join(OUT, "gu"), exist_ok=True)
-    allrows, districts, i = [], [], 0
+    allrows, districts, i = defaultdict(list), defaultdict(list), 0
     for cd in sorted(by_gu, key=lambda c: names[c]):
         rows = sorted(by_gu[cd], key=lambda r: (r["date"], r["complex"], r["price"]))
         with open(os.path.join(OUT, "gu", f"{cd}.csv"), "w", newline="", encoding="utf-8") as f:
@@ -179,11 +208,11 @@ def main():
             for r in rows:
                 w.writerow([r["date"], r["dong"], r["complex"], fmt_area(r["area"]), r["floor"], r["built"], r["price"], r["deal_type"],
                             "1" if r["bulk"] else "", "1" if r["high"] else ""])
-        districts.append({"code": cd, "name": names[cd], "rows": len(rows)})
+        districts[cd[:2]].append({"code": cd, "name": names[cd], "rows": len(rows)})
         for r in rows:
             r["_i"] = i
             i += 1
-        allrows += rows
+        allrows[cd[:2]] += rows
     # 좌표 변환용 단지 주소 목록 (scripts/geocode.py 입력)
     os.makedirs(os.path.join(OUT, "geo"), exist_ok=True)
     with open(os.path.join(OUT, "geo", "complexes.csv"), "w", newline="", encoding="utf-8") as f:
@@ -193,25 +222,12 @@ def main():
             jb = max(addr[k].items(), key=lambda kv: kv[1])[0]
             w.writerow([*k, jb, sum(addr[k].values())])
     ms = sorted(months)
-    summary = {
-        "asof": datetime.date.today().isoformat(),
-        "start": f"{ms[0][:4]}-{ms[0][4:]}", "end": f"{ms[-1][:4]}-{ms[-1][4:]}",
-        "months": [f"{m[:4]}-{m[4:]}" for m in ms],
-        "districts": districts,
-        "bulk_min": BULK_MIN,
-        "counts": {"api_total": totals, "cancelled": cancelled, "kept": len(allrows),
-                   "bulk": sum(1 for r in allrows if r["bulk"]), "high": sum(1 for r in allrows if r["high"]),
-                   "direct": sum(1 for r in allrows if r["deal_type"] == "직거래")},
-        "variants": {
-            # 기본 화면은 대량 거래를 뺀 상태
-            "all": summarize([dict(r) for r in allrows if not r["bulk"]]),
-            "brokered": summarize([dict(r) for r in allrows if not r["bulk"] and r["deal_type"] != "직거래"]),
-            "direct": summarize([dict(r) for r in allrows if not r["bulk"] and r["deal_type"] == "직거래"]),
-        },
-    }
-    with open(os.path.join(OUT, "summary.json"), "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, separators=(",", ":"))
-    print(json.dumps(summary["counts"], ensure_ascii=False), "districts", len(districts))
+    os.makedirs(os.path.join(OUT, "summary"), exist_ok=True)
+    for sido in sorted(allrows):
+        summary = build_summary(allrows[sido], districts[sido], ms, totals[sido], cancelled[sido])
+        with open(os.path.join(OUT, "summary", f"{sido}.json"), "w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, separators=(",", ":"))
+        print(sido, json.dumps(summary["counts"], ensure_ascii=False), "districts", len(districts[sido]), flush=True)
 
 
 if __name__ == "__main__":
