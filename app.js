@@ -36,16 +36,25 @@
     state = {};
     for (const k of KEYS) { const v = q.get(k); if (v !== null && v !== '') state[k] = v; }
   };
-  const writeUrl = () => {
+  const PLACE_KEYS = ['district', 'dong', 'complex'];
+  const writeUrl = (push) => {
     const q = new URLSearchParams();
     for (const k of KEYS) if (state[k] !== undefined && state[k] !== '') q.set(k, state[k]);
     const s = q.toString();
-    try { history.replaceState(null, '', s ? '?' + s : location.pathname); } catch (e) {}
+    // 지역·단지를 옮길 때는 기록을 남겨 브라우저 '뒤로'로 돌아갈 수 있게 함. 필터 입력은 덮어씀
+    try { history[push ? 'pushState' : 'replaceState'](null, '', s ? '?' + s : location.pathname); } catch (e) {}
   };
   const set = (patch) => {
+    const before = PLACE_KEYS.map((k) => state[k]).join('|');
     for (const [k, v] of Object.entries(patch)) { if (v === null || v === undefined || v === '') delete state[k]; else state[k] = String(v); }
-    writeUrl();
+    writeUrl(PLACE_KEYS.map((k) => state[k]).join('|') !== before);
     render();
+  };
+  // 한 단계 위로: 단지 → 동 → 구 → 서울 전체
+  const goUp = () => {
+    if (state.complex) set({ complex: null });
+    else if (state.dong) set({ dong: null });
+    else if (state.district) set({ district: null });
   };
 
   // 아티팩트 사본에서는 주소 공유·파일 저장이 막혀 있어 버튼을 숨김
@@ -498,6 +507,7 @@
   // ---------- dong map ----------
   const MAP_METRIC = { n: { label: '거래 건수', unit: '건', f: (v) => fmt(Math.round(v)) }, ppy: { label: '3.3㎡당 중위가', unit: '만원', f: (v) => fmt(Math.round(v)) }, hs: { label: '신고가 비중', unit: '%', f: (v) => v.toFixed(1) } };
   let mapView = null; // 구별 확대 상태 (다시 그려도 유지)
+  let keepView = false; // 단지 원을 눌렀을 때는 지금 확대 상태를 그대로 둠
   // OpenStreetMap 타일: d3.geoMercator 축척에서 타일 줌·위치를 계산
   const TILES = window.SITE_HOST !== 'artifact'; // 아티팩트는 외부 이미지를 막아 배경지도 없이 경계선 위에 단지 원만 그림
   const drawTiles = (layer, proj, t, W, H) => {
@@ -520,7 +530,7 @@
     document.querySelectorAll('.pill[data-map]').forEach((pl) => pl.setAttribute('aria-pressed', String(pl.dataset.map === metric)));
     if (!GEO) return empty(el, '지도 경계를 불러오지 못했어요.');
     const M = MAP_METRIC[metric];
-    $('map-title').textContent = `법정동별 ${M.label}`;
+    $('map-title').textContent = points ? `${state.district} 단지별 ${M.label}` : `법정동별 ${M.label}`;
     const byKey = new Map(dongs.map((d) => [d.c + '|' + d.d, d]));
     const val = (d) => (!d ? null : metric !== 'n' && d.n < 5 ? null : d[metric]);
     const vals = dongs.map(val).filter((v) => v != null).sort(d3.ascending);
@@ -576,12 +586,12 @@
         .attr('fill', (p) => fillOf(p))
         .on('pointerenter pointermove', (ev, p) => showTip(ev, p.name, `${p.d} · 거래 ${fmt(p.n)}건 · 3.3㎡당 ${p.ppy == null ? '—' : fmt(p.ppy) + '만원'} · 신고가 ${p.hs == null ? '—' : p.hs.toFixed(1) + '%'}`))
         .on('pointerleave', hideTip)
-        .on('click', (ev, p) => { hideTip(); set(state.complex === p.name ? { complex: null } : { dong: p.d, complex: p.name }); });
+        .on('click', (ev, p) => { hideTip(); keepView = true; set(state.complex === p.name ? { complex: null } : { dong: p.d, complex: p.name }); });
       g.selectAll('circle.sel').raise();
       const label = g.append('g').attr('class', 'map-label pt-label').selectAll('text').data(pts.filter(isSel)).join('text')
         .attr('x', (p) => proj(p.xy)[0]).attr('y', (p) => proj(p.xy)[1]).text((p) => p.name);
       const apply = (t) => {
-        mapView = { code: selCode, W, t };
+        mapView = { code: selCode, W, t, dong: state.dong };
         g.attr('transform', t);
         circles.attr('r', (p) => Math.max(2.5, r(p.n)) / Math.sqrt(t.k));
         label.attr('font-size', 12 / t.k).attr('dy', (p) => -(Math.max(2.5, r(p.n)) / Math.sqrt(t.k) + 4) / t.k);
@@ -591,7 +601,17 @@
         .filter((ev) => (ev.type === 'wheel' ? ev.ctrlKey || ev.metaKey : ev.touches ? ev.touches.length > 1 : !ev.button))
         .on('zoom', (ev) => apply(ev.transform));
       svg.call(zoom).on('dblclick.zoom', null).style('touch-action', 'pan-y'); // 한 손가락은 페이지 스크롤, 두 손가락은 지도
-      svg.call(zoom.transform, mapView && mapView.code === selCode && mapView.W === W ? mapView.t : d3.zoomIdentity);
+      // 같은 구·같은 동이면(또는 단지 원을 눌렀으면) 확대 상태 유지, 동을 새로 고르면 그 동에 맞춰 확대
+      const same = mapView && mapView.code === selCode && mapView.W === W && (keepView || mapView.dong === state.dong);
+      keepView = false;
+      let t0 = same ? mapView.t : d3.zoomIdentity;
+      const dongF = !same && state.dong && GEO.features.find((f) => f.properties.c === selCode && f.properties.d === state.dong);
+      if (dongF) {
+        const [[x0, y0], [x1, y1]] = path.bounds(dongF);
+        const k = Math.max(1, Math.min(8, 0.8 / Math.max((x1 - x0) / W, (y1 - y0) / H)));
+        t0 = d3.zoomIdentity.translate(W / 2 - k * (x0 + x1) / 2, H / 2 - k * (y0 + y1) / 2).scale(k);
+      }
+      svg.call(zoom.transform, t0);
       const ctl = document.createElement('div'); ctl.className = 'map-zoom';
       [['+', '확대', () => svg.transition().duration(motion() ? 250 : 0).call(zoom.scaleBy, 2)], ['−', '축소', () => svg.transition().duration(motion() ? 250 : 0).call(zoom.scaleBy, 0.5)],
         ['⟲', '처음 크기로', () => svg.transition().duration(motion() ? 250 : 0).call(zoom.transform, d3.zoomIdentity)]].forEach(([t, l, fn]) => {
@@ -626,6 +646,26 @@
       lg.append(pk);
     }
   };
+  // 지금 보고 있는 지역 (지도 왼쪽 위): 서울 › 구 › 동 › 단지, 앞 단계를 누르면 그 단계로
+  const renderCrumbs = () => {
+    const nav = $('map-crumbs');
+    const steps = [[$('map').clientWidth < 520 ? '서울' : '서울 전체', { district: null, dong: null, complex: null }]];
+    if (state.district) steps.push([state.district, { dong: null, complex: null }]);
+    if (state.dong) steps.push([state.dong, { complex: null }]);
+    if (state.complex) steps.push([state.complex, null]);
+    nav.replaceChildren();
+    if (steps.length > 1) {
+      const back = document.createElement('button'); back.type = 'button'; back.className = 'crumb-back'; back.textContent = '← 뒤로';
+      back.setAttribute('aria-label', `${steps[steps.length - 2][0]}(으)로 돌아가기`); back.title = 'Esc';
+      back.addEventListener('click', goUp); nav.append(back);
+    }
+    steps.forEach(([label, patch], i) => {
+      if (i) { const sep = document.createElement('span'); sep.className = 'crumb-sep'; sep.textContent = '›'; sep.setAttribute('aria-hidden', 'true'); nav.append(sep); }
+      if (i === steps.length - 1) { const cur = document.createElement('b'); cur.textContent = label; cur.setAttribute('aria-current', 'location'); nav.append(cur); return; }
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'crumb'; b.textContent = label; b.addEventListener('click', () => set(patch)); nav.append(b);
+    });
+  };
+  $('map-card').addEventListener('keydown', (e) => { if (e.key === 'Escape' && (state.district || state.dong || state.complex)) { e.preventDefault(); goUp(); } });
   document.querySelectorAll('.pill[data-map]').forEach((pl) => pl.addEventListener('click', () => set({ map: pl.dataset.map === 'n' ? null : pl.dataset.map })));
 
   // ---------- complex detail panel ----------
@@ -715,6 +755,7 @@
     renderActive();
     drawIndex(view.index || []);
     drawMap(view.dongs || [], view.points);
+    renderCrumbs();
     drawTrend(view.quarterly);
     drawRegion(view.regions, state.district ? 'dong' : 'district');
     drawComplex(view.complexes);
