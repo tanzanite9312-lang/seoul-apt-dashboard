@@ -560,7 +560,15 @@
     const selCode = state.district ? (districtByName(state.district) || {}).code : null;
     // 시군구 지도는 거래가 있는 곳에 맞춤 (인천 옹진군처럼 거래 없는 먼 섬이 화면을 줄이지 않게)
     const withTrades = dongMode ? SHAPES : { type: 'FeatureCollection', features: SHAPES.features.filter((f) => f.properties.cs.some((c) => SUMMARY.districts.some((d) => d.code === c))) };
-    const focus = selCode ? { type: 'FeatureCollection', features: SHAPES.features.filter((f) => inSel(f, selCode)) } : withTrades.features.length ? withTrades : SHAPES;
+    const focus0 = selCode ? { type: 'FeatureCollection', features: SHAPES.features.filter((f) => inSel(f, selCode)) } : withTrades.features.length ? withTrades : SHAPES;
+    // 화면 맞춤은 각 지역의 큰 땅덩이 기준 (제주 추자도처럼 멀리 떨어진 작은 섬은 그리되 맞춤에서 뺌)
+    const mainland = (f) => {
+      if (dongMode || f.geometry.type !== 'MultiPolygon') return f;
+      const parts = f.geometry.coordinates.map((c) => ({ c, a: d3.geoArea({ type: 'Polygon', coordinates: c }) }));
+      const max = d3.max(parts, (d) => d.a);
+      return { type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: parts.filter((d) => d.a >= max * 0.05).map((d) => d.c) } };
+    };
+    const focus = { type: 'FeatureCollection', features: focus0.features.map(mainland) };
     const W = Math.max(280, el.clientWidth), H = Math.round(Math.min(Math.max(W * 0.72, 300), 560));
     const proj = d3.geoMercator().fitExtent([[6, 6], [W - 6, H - 6]], focus.features.length ? focus : SHAPES);
     const path = d3.geoPath(proj);

@@ -18,6 +18,7 @@ import glob
 import json
 import math
 import os
+import re
 import ssl
 import sys
 import threading
@@ -98,6 +99,17 @@ def kakao_parcel(gu, dong, jibun, ok):
 
 
 def kakao_search(gu, dong, name, ok):
+    # 이름 그대로 못 찾으면 괄호 부분('(85블럭)' 등)과 기호를 뺀 이름으로 한 번 더
+    plain = re.sub(r"\s+", " ", re.sub(r"[`'’\"]", "", re.sub(r"\(.*?\)", "", name))).strip()
+    for nm in dict.fromkeys([name, plain]):
+        if nm:
+            pt = _kakao_search(gu, dong, nm, ok)
+            if pt:
+                return pt
+    return None
+
+
+def _kakao_search(gu, dong, name, ok):
     docs = kakao("/v2/local/search/keyword.json", f"{gu.split(' ', 1)[-1]} {dong} {name}")
     # 아파트 분류이면서 같은 동 주소인 것을 먼저, 그다음 둘 중 하나라도 맞는 것
     def rank(d):
